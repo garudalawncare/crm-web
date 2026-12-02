@@ -1,0 +1,29 @@
+# The public build-only repository's own workflow (copy this file to .github/workflows/pages.yml there, once, when the
+# repository is made). It publishes whatever the release pushed, as it is, with GitHub Pages; the custom domain is set in
+# that repository's Settings → Pages (no CNAME file is kept in it).
+name: Publish
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  publish:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: '.'
+      - id: deployment
+        uses: actions/deploy-pages@v4
