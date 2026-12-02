@@ -1,0 +1,114 @@
+/* Garuda CRM, web version — the desktop frame (stage W1). Loaded only by the web entry page. Narrower than 900 px the
+   phone layout stays as it is; from 900 px the bottom tabs give way to a sidebar and sheets open as centred dialogs. */
+
+/* Opened inside another page's frame: only the notice shows (web/boot.js). */
+html.web-framed body > *:not(.web-refused){display:none!important}
+.web-refused{max-width:520px;margin:15vh auto;padding:var(--s5,24px);text-align:center}
+.web-refused h1{font-size:var(--fs-title,22px);color:var(--green,#196021)}
+
+/* Signed out (the gate): no navigation, no search. */
+html.web-out .tabbar,html.web-out .websidebar,html.web-out #searchBtn,html.web-out #backBtn,html.web-out #createStack{display:none!important}
+.web-gate{max-width:460px;margin:var(--s5,24px) auto}
+
+.websidebar{display:none}
+.web-live{font-size:var(--fs-caption);opacity:.92;white-space:nowrap;margin-right:var(--s2)}
+.web-live.bad{color:#ffd9d6;font-weight:700}
+.web-new{position:fixed;right:var(--s4);bottom:var(--s4);z-index:90;display:flex;align-items:center;gap:var(--s3);background:var(--ink);color:#fff;border-radius:var(--r-md,10px);padding:var(--s2) var(--s3);box-shadow:0 6px 24px rgba(0,0,0,.25)}
+
+@media (min-width:900px){
+  html.web .tabbar{display:none}
+  html.web body{padding-left:232px}
+  html.web.web-out body{padding-left:0}
+  html.web .websidebar{display:flex;flex-direction:column;gap:var(--s1);position:fixed;top:0;left:0;bottom:0;width:232px;z-index:30;overflow-y:auto;background:#fff;border-right:1px solid var(--line);padding:var(--s3) var(--s2)}
+  .ws-brand{display:flex;flex-direction:column;padding:var(--s1) var(--s2) var(--s3)}
+  .ws-brand b{font-size:var(--fs-title);color:var(--green)}
+  .ws-brand small{color:var(--muted);font-size:var(--fs-caption);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ws-create{margin:0 0 var(--s2)}
+  .ws-links{display:flex;flex-direction:column;gap:2px}
+  .ws-link{display:flex;align-items:center;gap:var(--s2);min-height:40px;padding:0 var(--s2);border-radius:var(--r-sm);color:var(--ink);font-weight:600;text-decoration:none}
+  .ws-link span{width:24px;text-align:center}
+  .ws-link:hover{background:var(--bg)}
+  .ws-link.on{background:var(--green);color:#fff}
+  .ws-grow{flex:1}
+  .ws-account{border-top:1px solid var(--line);padding:var(--s3) var(--s2) var(--s1);display:flex;flex-direction:column;gap:var(--s2)}
+  .ws-who{display:flex;flex-direction:column;min-width:0}
+  .ws-who b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-label)}
+  .ws-who small{color:var(--muted)}
+  html.web main{max-width:1120px;padding:var(--s4) var(--s5,24px) var(--s6,48px)}
+  html.web .sheet-wrap{align-items:center;padding:var(--s4)}
+  html.web .sheet{border-radius:var(--r-lg);max-width:680px;max-height:88vh;padding-bottom:var(--s4)}
+  html.web .toast{bottom:var(--s5,24px)}
+}
+
+/* Activity (stage W2) */
+.act-filters{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);margin-bottom:var(--s2)}
+.act-filters .chips{margin:0}
+.act-filters select{min-height:36px;border:1px solid var(--line);border-radius:var(--r-sm);background:#fff;padding:0 var(--s2);font:inherit}
+.act-row .main small{display:block}
+.act-fields{color:var(--ink);opacity:.85}
+.act-at{color:var(--muted);font-size:var(--fs-caption);white-space:nowrap;align-self:flex-start;padding-top:2px}
+.act-strip .list{margin-top:var(--s2)}
+
+/* Live boards (stage W3) */
+.bd-head{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);margin-bottom:var(--s2)}
+.bd-head .chips{margin:0}
+.bd-nav{display:flex;align-items:center;gap:var(--s1)}
+.bd-nav input{min-height:36px;border:1px solid var(--line);border-radius:var(--r-sm);padding:0 var(--s2);font:inherit}
+.bd-label{flex-basis:100%;margin:var(--s1) 0 0;font-size:var(--fs-title)}
+.bd-wrap{display:grid;grid-template-columns:1fr;gap:var(--s3)}
+.bd-cols{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:var(--s3);align-items:start}
+.bd-col{background:#fff;border:1px solid var(--line);border-radius:var(--r-md);padding:var(--s2)}
+.bd-col h3{margin:0 0 var(--s2);font-size:var(--fs-label);display:flex;justify-content:space-between}
+.bd-card{display:flex;flex-direction:column;gap:2px;padding:var(--s2);margin-top:var(--s2);border-radius:var(--r-sm);border:1px solid var(--line);border-left:4px solid var(--line);color:var(--ink);text-decoration:none;background:var(--bg)}
+.bd-card small{overflow-wrap:anywhere}
+.bd-top{display:flex;justify-content:space-between;gap:var(--s2)}
+.bd-st{font-size:var(--fs-caption);font-weight:700;white-space:nowrap}
+.bd-done{border-left-color:var(--green)}.bd-done .bd-st{color:var(--green)}
+.bd-skipped{opacity:.65}.bd-skipped .bd-st{color:var(--muted)}
+.bd-held{border-left-color:var(--red)}.bd-held .bd-st{color:var(--red)}
+.bd-scheduled .bd-st{color:var(--muted)}
+.bd-worked{color:var(--ink)}
+.bd-map{min-height:320px;border-radius:var(--r-md);overflow:hidden;background:#fff;border:1px solid var(--line)}
+.bd-map p{padding:var(--s3)}
+.bd-week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:var(--s2)}
+.bd-day{background:#fff;border:1px solid var(--line);border-radius:var(--r-md);padding:var(--s2);min-width:0}
+.bd-day.today{border-color:var(--gold)}
+.bd-day h3{margin:0 0 var(--s1);font-size:var(--fs-caption);display:flex;justify-content:space-between;gap:var(--s1)}
+.bd-wk-person{margin-top:var(--s1)}
+.bd-chip{display:block;font-size:var(--fs-caption);padding:2px var(--s1);margin-top:2px;border-radius:var(--r-sm);border-left:3px solid var(--line);background:var(--bg);color:var(--ink);text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (min-width:1280px){.bd-wrap{grid-template-columns:minmax(0,1fr) 380px}.bd-map{position:sticky;top:72px;height:calc(100vh - 120px)}}
+@media (max-width:1100px){.bd-week{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Lists as tables, the record beside (stage W5) */
+.wt-wrap{overflow-x:auto;background:#fff;border:1px solid var(--line);border-radius:var(--r-md);margin:var(--s2) 0}
+table.wt{width:100%;border-collapse:collapse;font-size:var(--fs-label)}
+table.wt th{position:sticky;top:0;background:#fff;text-align:left;font-size:var(--fs-caption);text-transform:uppercase;letter-spacing:.03em;color:var(--muted);padding:var(--s2);border-bottom:1px solid var(--line);cursor:pointer;white-space:nowrap;user-select:none}
+table.wt th:hover{color:var(--ink)}
+table.wt td{padding:var(--s2);border-bottom:1px solid var(--line);vertical-align:top}
+table.wt td small{display:block;color:var(--muted)}
+table.wt .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+table.wt tbody tr{cursor:pointer}
+table.wt tbody tr:hover{background:var(--bg)}
+table.wt tbody tr.sel{background:#eaf3ea;box-shadow:inset 3px 0 0 var(--green)}
+table.wt tfoot td{border-bottom:0;background:var(--bg)}
+@media (min-width:1280px){
+  html.web main:has(.md){max-width:none}
+  .md{display:grid;grid-template-columns:minmax(0,1fr) minmax(420px,40%);gap:var(--s4);align-items:start}
+  .md-detail{position:sticky;top:72px;max-height:calc(100vh - 88px);overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:var(--r-md);padding:var(--s3)}
+  .md-head{display:flex;justify-content:flex-end;gap:var(--s2);margin-bottom:var(--s2)}
+}
+
+/* Reports, team and settings at desktop width (stage W6) */
+@media (min-width:900px){
+  /* forms read best at a line length a person can follow */
+  html.web body:is([data-route=settings],[data-route=docset],[data-route=leadset],[data-route=fields],[data-route=taxchange],[data-route=reminders],[data-route=account],[data-route=backup],[data-route=display],[data-route=mapscheck]) main{max-width:820px}
+  html.web body:is([data-route=team],[data-route=held],[data-route=deleted],[data-route=teamdeletes],[data-route=more]) main{max-width:980px}
+  html.web body[data-route=reports] main{max-width:1280px}
+  /* the report's PDF and Excel: buttons, not bars */
+  html.web .rep-actions{justify-content:flex-start}
+  html.web .rep-actions .btn{flex:0 0 auto;min-width:150px;width:auto}
+  /* the reports list: its sections side by side */
+  .rep-sections{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 var(--s4);align-items:start}
+  /* More: its sections side by side too */
+  .more-sections{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 var(--s4);align-items:start}
+}
