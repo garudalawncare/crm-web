@@ -169,6 +169,8 @@
         ${S.taxFrom && S.taxFrom > G.today() && +S.taxBefore !== +S.taxRate ? `<p class="small"><b>${h(G.taxName())} ${+S.taxRate}% starts ${h(G.fmtDateY(S.taxFrom))}.</b> Until then ${+S.taxBefore}%.</p>` : ''}
         ${G.fld('HST / business number (shown on invoices)', 'taxNo', S.taxNo)}</div>
         <div class="card"><h3>Maps</h3>
+        <label class="checkline"><input type="checkbox" name="googleUse" ${S.googleOff ? '' : 'checked'}> Use Google Maps</label>
+        <p class="small muted">Off: nothing is asked of Google on any phone or on the web — no map, no address suggestions, no drive times; Optimize orders stops by straight-line distance. The key below stays saved for when you turn it back on.</p>
         ${G.fld('Google Maps key', 'googleKey', S.googleKey || '', 'text', 'autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste the key from your Google Cloud project"')}
         <p class="small muted">Used for the route map, address suggestions and drive times. Empty: no map, and Optimize orders stops by straight-line distance. Every phone of the business uses this key.</p></div>
         <div class="card"><h3>Job costing</h3>${G.fld('Labour cost per hour ($) — used for job profit', 'labourRate', S.labourRate || '', 'number', 'step="0.01" min="0" inputmode="decimal"')}</div>
@@ -200,8 +202,9 @@
         for (const [k, v] of fd) { if (k === 'taxFrom') continue; if (['taxRate', 'nextQuote', 'nextInvoice', 'quoteValidDays', 'labourRate'].includes(k)) { if (v !== '') S[k] = +v; } else S[k] = String(v).trim(); }
         G.setTaxRate(S, oldRate, oldFrom, nowRate, fd.get('taxFrom') || t);
         S.autoApplyCredit = !!fd.get('autoApplyCredit');
+        if (fd.get('googleUse')) delete S.googleOff; else S.googleOff = true; delete S.googleUse;   // the Maps switch: off is stored, on is the default
         G.fixSettings(S);
-        if (G.gmapsReset) { const waits = G.gmapsKeyWaits(); G.gmapsReset(); if (waits) { G.save(); G.toast('Settings saved · the new Maps key is used by the map from the next app start'); G.render(); return; } }
+        if (G.gmapsReset) { const waits = !S.googleOff && G.gmapsKeyWaits(); G.gmapsReset(); if (waits) { G.save(); G.toast('Settings saved · the new Maps key is used by the map from the next app start'); G.render(); return; } }
         G.save(); G.toast('Settings saved'); G.render();
       };
       root.querySelector('#logoBtn').onclick = async () => {

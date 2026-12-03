@@ -1,7 +1,10 @@
 /* Account & sync (sync step 2, build 2, 25 Nov 2026): connect this phone to the business's server, sign in
    with email + password, two-factor (authenticator app) where the server needs it. Everything here is this
-   phone's own (G.phone().server, G.phone().auth): never in the business data, a backup or a sync. The app
-   works the same signed in or not, and stays signed in with no signal; the PIN stays the phone's lock. */
+   phone's own (G.phone().server, G.phone().auth): never in the business data, a backup or a sync.
+   Login-first (stage L1, owner 3 Dec 2026): with no sign-in remembered the app opens on the sign-in page (V.signin, the
+   same forms); a sign-in brings the business's books down by itself and is remembered, so after that the app opens
+   straight into the books, with or without signal. Signing out removes the books from the phone once nothing waits to
+   be sent. The PIN stays the phone's lock. */
 (function (G) {
   'use strict';
   const { h } = G;
@@ -30,19 +33,10 @@
         <button class="btn block" data-act="syncNow">Sync now</button>
         <p class="small muted">Syncs by itself on opening, when you come back to the app, every few minutes, and soon after changes. With no signal the app keeps working and syncs later.</p></div>`;
     if (!a.memberships || !a.memberships.length) return '';
-    const us = G.uploadState;
-    if (G.uploadBusy && us) return `<div class="card" id="syncCard"><h3>First upload</h3><p class="big-line"><b>Step ${us.n} of 6 · ${h(us.text)}</b></p>
-        <p class="small muted">Keep the app open and keep signal until it says done. Sync turns on only if every figure matches.</p></div>`;
-    // Build 4: a phone holding the books uploads them as the server's starting books (the owner's phone, once).
-    if (G.hasBusinessData && G.hasBusinessData() && a.memberships.some(m => m.role === 'owner')) { const fu = P().firstUpload, again = fu && !fu.done && fu.uploadedAt, lc = fu && !fu.done && fu.lastCheck;
-      return `<div class="card" id="syncCard"><h3>Sync</h3><p class="small muted">Sync is off on this phone.</p>
-        <p class="small">This phone holds your business’s books. The first upload makes them the server’s starting books:</p>
-        <ol class="small"><li>an encrypted backup of this phone is saved first (with your backup password), as the safety net;</li><li>every record is uploaded;</li><li>every figure is compared on this phone and on the server;</li><li>sync turns on only if they all match.</li></ol>
-        <p class="small muted">Other phones start empty and download. Only do this from the phone that holds the real books, with signal.</p>
-        ${lc && lc.differences ? `<p class="small red-t" id="fuDiffs">Last try: ${lc.differences} difference${lc.differences > 1 ? 's' : ''}, so sync stayed off.</p><div class="list">${(lc.first || []).slice(0, 8).map(d => `<div class="row"><div class="main"><b>${h(d.what)}</b><small>this phone: ${h(d.phone)} · server: ${h(d.server)}</small></div></div>`).join('')}</div>` : ''}
-        ${lc && lc.notTaken ? `<p class="small red-t">Last try: the server did not take ${lc.notTaken.length} record${lc.notTaken.length > 1 ? 's' : ''} as sent${lc.reversed ? ' and took back money used twice' : ''}.</p>` : ''}
-        <button class="btn block" data-act="firstUpload">${again ? 'Continue the first upload' : 'Upload this phone’s books'}</button></div>`; }
-    return `<div class="card" id="syncCard"><h3>Sync</h3><p class="small muted">Sync is off on this phone.</p><button class="btn block" data-act="syncStart">Start sync</button></div>`; };
+    // Login-first: sync starts by itself at sign-in. Still off here only when the server was out of reach at that moment
+    // (it is tried again by itself). The first upload (build 4) is parked: no longer offered.
+    return `<div class="card" id="syncCard"><h3>Sync</h3><p class="small muted">The business’s books come down as soon as there is signal; this phone tries again by itself.</p>
+      ${sy && sy.lastError ? `<p class="small red-t">${h(sy.lastError)}</p>` : ''}<button class="btn alt block" data-act="syncStart">Try now</button></div>`; };
   const rolesText = a => (a.memberships || []).map(m => `${G.ROLE_NAME[m.role] || m.role} · ${m.business_name || 'business'}`).join(', ');
   // Build 8: a phone the owner removed from the team (it erased the business's data when it found out).
   const removedCard = () => { const r = P().sync && P().sync.removed; return r ? `<div class="card" id="acRemoved"><h3>Removed from the team</h3><p class="small">You were removed from ${h(r.business || 'the business')}${r.removedAt ? ' on ' + h(new Date(r.removedAt).toLocaleDateString('en-CA', { dateStyle: 'medium' })) : ''}. This phone’s copy of its data was erased and it no longer syncs.</p></div>` : ''; };
@@ -56,7 +50,7 @@
           <p class="small muted">Once, on each phone. From your server's dashboard: the project address and its publishable key (Project Settings → API). The key is meant to be in apps; never use the secret one.</p>
           <form id="acServer">${G.fld('Server address', 'url', '', 'url', 'placeholder="https://….example" required autocomplete="off"')}${G.fld('Publishable key', 'key', '', 'text', 'required autocomplete="off" autocapitalize="off" spellcheck="false"')}
           <button class="btn block">Save</button></form></div>
-          <p class="small muted pad-l">The app works on this phone without an account. Signing in is what will let it sync with your other phones.</p>`;
+          <p class="small muted pad-l">Once on each phone. Your business’s books come down after you sign in.</p>`;
       const host = h(s.url.replace(/^https?:\/\//, ''));
       if (a && a.pending) {
         if (a.pending === 'code') return `<div class="card"><h3>Two-factor code</h3><p class="small muted">Open your authenticator app and type the 6-digit code for this account (${h(a.email)}).</p>
@@ -83,10 +77,12 @@
           ${P().me && P().me.name ? `<p class="small">On this phone your changes are recorded as <b>${h(P().me.name)}</b>.</p>` : ''}
           ${G.syncOn() && ['owner', 'admin'].includes(G.role()) ? '<a class="btn alt block" href="#/team">Team</a>' : ''}
           ${a.memberships && !a.memberships.length ? '<p class="small red-t">This account is not in a team yet. Ask the owner for an invite, then use Join a team.</p>' : ''}
-          ${a.expired ? '<p class="small red-t">The server ended this sign-in. Sign out and sign in again when you have signal.</p>' : ''}
+          ${a.expired ? `<p class="small red-t">The server ended this sign-in. The books stay on this phone; sign in again to sync.</p>
+            <form id="acSignIn"><input type="hidden" name="email" value="${h(a.email)}">${G.fld('Password', 'password', '', 'password', 'required autocomplete="current-password"')}<button class="btn block">Sign in again</button></form>` : ''}
           <p class="small muted">Server: ${host}${a.checkedAt ? ' · checked ' + h(new Date(a.checkedAt).toLocaleString('en-CA', { dateStyle: 'medium', timeStyle: 'short' })) : ''}</p>
           <p class="small muted">This phone stays signed in with no signal.</p>
-          <button class="btn alt block" data-act="acSignOut">Sign out</button></div>${syncCard(a)}`;
+          <button class="btn alt block" data-act="acSignOut">Sign out</button>
+          <p class="small muted">Signing out removes the business’s books from this phone (they stay on the server and come back at the next sign-in).</p></div>${syncCard(a)}`;
     },
     after(root) {
       const on = (id, fn) => { const f = root.querySelector('#' + id); if (f) f.onsubmit = async e => { e.preventDefault(); if (busy) return; busy = true; try { await fn(new FormData(f)); } finally { busy = false; } }; };
@@ -112,6 +108,12 @@
         enrolling = null; await finish(v.session);
       });
     }
+  };
+  // The sign-in page (login-first): the same forms as Account & sync, before anything else opens.
+  V.signin = {
+    title: 'Garuda CRM', tab: '',
+    render() { return `<div class="signin-head"><img src="icons/icon-192.png" alt=""><h2>Garuda CRM</h2><p class="small muted">Sign in to open your business’s books.</p></div>${V.account.render()}`; },
+    after(root) { V.account.after(root); }
   };
   const atobSafe = k => { try { return atob(String(k).split('.')[1] || ''); } catch (e) { return ''; } };
   // After the password: memberships say whether two-factor is needed; then the code, or setting it up.
@@ -141,7 +143,15 @@
     }
     const sy = P().sync, mine = (s.memberships || []).find(x => sy && x.business_id === sy.business) || (s.memberships || []).find(x => !x.needs_two_factor || s.aal === 'aal2');
     if (mine && G.setMe) G.setMe(mine, s);
-    s.checkedAt = Date.now(); P().auth = s; G.save(); G.render();
+    s.checkedAt = Date.now(); P().auth = s; G.save();
+    // Login-first: the sign-in brings the business's books down by itself and opens them (the web version starts its own).
+    if (!G.WEB && mine && !G.syncOn()) {
+      location.hash = '#/'; G.render();
+      const r = await G.syncStart().catch(e => ({ ok: false, error: String(e && e.message || e) }));
+      if (r && !r.ok && r.why === 'nomember') G.warn(r.error);   // anything else shows in the sync line (Account & sync)
+      G.render(); return;
+    }
+    G.render();
   }
   G.act('acEnrollStart', async () => {
     if (busy) return; busy = true;
@@ -167,12 +177,27 @@
   });
   G.act('acCancel', () => { enrolling = null; const a = P().auth; P().auth = a ? { email: a.email } : null; G.save(); G.render(); });
   G.act('acForget', async () => { if (!(await G.confirm('Disconnect this phone from the server?', 'Disconnect', false))) return; P().server = null; P().auth = null; G.save(); G.render(); });
+  // Signing out (login-first): what waits to be sent goes first; while anything is still waiting the phone stays signed in
+  // (with no signal it would be lost). Then the business's books and photos leave this phone and the sign-in page shows.
   G.act('acSignOut', async () => {
-    if (!(await G.confirm('Sign out on this phone? Your data stays on the phone; the app keeps working.', 'Sign out', false))) return;
-    const a = P().auth; if (G.syncOn && G.syncOn() && G.syncWaiting()) await G.syncNow().catch(() => {});   // send what is waiting first
-    if (a && a.access) await cli().signOut(a);   // best effort; with no signal the phone signs out anyway
-    P().auth = a ? { email: a.email } : null; G.save(); G.render();
+    if (!(await G.confirm('Sign out on this phone? The business’s books are removed from this phone; they stay on the server and come back when you sign in.', 'Sign out', false))) return;
+    const a = P().auth;
+    if (G.syncOn()) { await G.syncNow().catch(() => {}); if (G.photoSyncNow) await G.photoSyncNow().catch(() => {}); }
+    const waiting = G.syncOn() ? G.syncWaiting() : 0, photos = G.syncOn() && G.photosWaiting ? await G.photosWaiting() : 0;
+    if (waiting || photos) {
+      G.warn(`Not signed out: ${[waiting ? `${waiting} change${waiting > 1 ? 's' : ''}` : '', photos ? `${photos} photo${photos > 1 ? 's' : ''}` : ''].filter(Boolean).join(' and ')} made on this phone ${waiting + photos > 1 ? 'are' : 'is'} not on the server yet. Sign out once ${waiting + photos > 1 ? 'they are' : 'it is'} sent (it needs signal${a && a.expired ? ', and Sign in again first' : ''}).`);
+      G.render(); return;
+    }
+    if (a && a.access) await cli().signOut(a).catch(() => {});   // best effort; with no signal the phone signs out anyway
+    await G.signOutHere();
   });
+  G.signOutHere = async () => {
+    await G.replaceAll({ version: 3, settings: {} });
+    const a = P().auth; P().auth = a ? { email: a.email } : null;
+    P().sync = null; P().me = null; P().team = null; P().held = null; P().photoSync = null; P().firstUpload = null;
+    G.save(); await G.flush(); await G.photosErase().catch(() => {}); await G.photoDel('logo').catch(() => {});
+    location.hash = '#/'; G.render();
+  };
   // Keep the sign-in fresh when there is signal: on start and when the app comes back. Never blocks the app.
   G.refreshSignIn = async () => {
     const a = P().auth; if (!P().server || !a || !a.refresh || a.pending) return;

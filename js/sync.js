@@ -350,30 +350,36 @@
       + (dropped.length < list.length ? ' The server’s copy is back on this phone.' : '');
   };
 
-  // Starting sync on this phone. A fresh phone and an empty server: a new business. An empty phone and a server
-  // with data: download (join). A phone holding data and an empty server: the first upload (build 4, below), which
-  // the owner starts on purpose. Both holding data would mix two sets of books: refused, except a first upload
-  // this phone began and has not finished (its own rows are what the server holds): that continues.
+  // Starting sync on this phone (login-first, stage L1, owner's rule 3 Dec 2026): sign-in starts from the business on the
+  // server. Whatever the server holds for this login is what this phone holds: anything the phone held from outside a login
+  // is replaced, with no merging and no question (an empty server: a new business, the phone starts empty too). Nothing on
+  // the phone changes until the server has answered, so with no signal the phone is left as it was and this is tried again
+  // by itself (on opening, on coming back, when the signal returns). A crew login takes only its own visits (crew_view), as
+  // before. The first upload (phone books → an empty server, build 4) is parked: kept, no longer offered.
   const firstMember = a => (a.memberships || []).find(x => !x.needs_two_factor || a.aal === 'aal2');
-  G.syncStart = async () => {
+  let starting = null;
+  G.syncStart = () => { if (!starting) starting = start().finally(() => { starting = null; }); return starting; };
+  async function start() {
     const a = P().auth; if (!a || !a.access || a.pending) return { ok: false, error: 'Sign in first.' };
     const m = firstMember(a);
-    if (!m) return { ok: false, error: 'This account is not linked to a business on the server yet.' };
-    // Build 10: a crew phone starts empty and takes only the crew member's own visits (crew_view); it never uploads books.
-    if (m.role === 'crew') {
-      if (G.hasBusinessData()) return { ok: false, why: 'crewNotEmpty', error: 'A crew phone starts empty and takes only your own visits from the server. This phone holds business data: back it up if anything on it is needed, erase it (More → Backup → Erase all data), then start sync.' };
-      P().sync = { on: true, business: m.business_id, businessName: m.business_name || '', seq: 0, dirty: {}, startedAt: Date.now() };
-      G.setMe(m, a); G.save(); return G.syncNow();
-    }
-    const r = await cli().rpc(a, 'pull', { business: m.business_id, after_seq: 0, max: 1 }); if (!r.ok) return { ok: false, error: r.status === 0 ? 'No signal. Try again with signal.' : r.error };
-    const serverHas = (r.data.rows || []).length > 0, phoneHas = G.hasBusinessData(), fu = P().firstUpload;
-    if (phoneHas && !serverHas) return { ok: false, why: 'firstUpload', error: 'This phone holds your business data and the server is empty. Use “Upload this phone’s books” to make them the server’s starting books.' };
-    if (phoneHas && serverHas && fu && fu.business === m.business_id && !fu.done) return { ok: false, why: 'resume', error: 'The first upload from this phone did not finish. Use “Continue the first upload”.' };
-    if (phoneHas && serverHas) return { ok: false, why: 'both', error: 'This phone and the server both hold business data. Starting sync would mix two sets of books, so it is not done. Erase this phone (More → Backup → Erase all data) after a backup, then start sync to download.' };
+    if (!m) return { ok: false, why: 'nomember', error: 'This account is not linked to a business on the server yet.' };
+    if (G.syncOn() && P().sync.business === m.business_id) return G.syncNow();
+    const r = await cli().memberships(a); if (!r.ok) return { ok: false, why: 'unreachable', error: r.status === 0 ? 'No signal. The business’s books come down when there is signal.' : r.error };
+    if (Array.isArray(r.data)) { a.memberships = r.data; if (!r.data.some(x => x.business_id === m.business_id)) return { ok: false, why: 'nomember', error: 'This account is not a member of the business on the server any more.' }; }
+    // The server answered: what this phone held goes (records and photos, the logo too), then the server's copy comes down.
+    await G.replaceAll({ version: 3, settings: {} });
     P().sync = { on: true, business: m.business_id, businessName: m.business_name || '', seq: 0, dirty: {}, startedAt: Date.now() };
+    P().firstUpload = null; P().photoSync = null; P().team = null; P().held = null;
     G.setMe(m, a);
-    G.save(); return G.syncNow();
-  };
+    G.save(); await G.flush(); await G.photosErase().catch(() => {}); await G.photoDel('logo').catch(() => {});
+    return G.syncNow();
+  }
+  // Signed in with the books not started yet (no signal at sign-in, or a phone from before login-first): tried again by itself.
+  G.signedIn = () => { const a = P().auth; return !!(P().server && a && a.access && !a.pending); };
+  // The sign-in page shows until a sign-in is remembered, and also for an account in no business yet (it says so there).
+  G.gateOn = () => { if (G.WEB) return false; if (!G.signedIn()) return true; const ms = P().auth.memberships; return Array.isArray(ms) && !ms.length; };
+  G.startPending = () => G.signedIn() && !G.syncOn() && !!firstMember(P().auth);
+  G.startLater = ms => { if (G.WEB || !G.startPending()) return; clearTimeout(G._startTimer); G._startTimer = setTimeout(() => { if (G.startPending()) G.syncStart().then(r => { if (r && r.ok) G.render(); }).catch(() => {}); }, ms || 3000); };
 
   // ---- Step 2 build 4: the first upload (owner's decision 25 Nov 2026) ----
   // The phone's books become the server's starting books: (1) checks that change nothing (signed in, signal, the
@@ -404,12 +410,12 @@
     const a = P().auth; if (!a || !a.access || a.pending || a.expired) return { ok: false, error: 'Sign in first.' };
     const m = firstMember(a); if (!m) return { ok: false, error: 'This account is not linked to a business on the server yet.' };
     if (m.role !== 'owner') return { ok: false, error: 'Only the owner uploads a phone’s books as the server’s starting books.' };
-    if (!G.hasBusinessData()) return { ok: false, error: 'This phone holds no business data to upload. Use Start sync.' };
+    if (!G.hasBusinessData()) return { ok: false, error: 'This phone holds no business data to upload.' };
     const c = cli(), b = m.business_id;
     let fu = P().firstUpload; if (fu && (fu.business !== b || fu.done)) fu = null;
     const probe = await c.rpc(a, 'pull', { business: b, after_seq: 0, max: 1 }); if (!probe.ok) return { ok: false, error: probe.status === 0 ? 'No signal. The first upload needs signal from start to end.' : probe.error };
     if (!(probe.data.rows || []).length) fu = null;   // an empty server (a new business, or emptied after a try): start over
-    if ((probe.data.rows || []).length && !fu) return { ok: false, why: 'both', error: 'The server already holds business data, so this phone’s books cannot be its starting books (two sets of books are never mixed). To use the server’s books on this phone: back it up, erase it (More → Backup → Erase all data), then Start sync to download.' };
+    if ((probe.data.rows || []).length && !fu) return { ok: false, why: 'both', error: 'The server already holds business data, so this phone’s books cannot be its starting books (two sets of books are never mixed). The server’s books are the ones this phone takes when it signs in.' };
     await G.flush();
     const bad = [];
     G.all('payments').forEach(p => { const over = G.r2(G.allocated(p.id) - (p.voided ? 0 : +p.amount || 0)); if (over > 0.004) bad.push(`Payment ${G.money(p.amount)} · ${G.customer(p.customerId).name} · ${G.fmtDateY(p.date)} is used ${G.money(over)} past its amount`); });
@@ -591,7 +597,8 @@
 
   // When it runs by itself: on opening, on coming back, every 5 minutes while open, ~20 s after changes here.
   G.onSave.push(() => { if (G.syncOn() && G.syncWaiting()) G.syncSoon(20000); });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) G.syncSoon(1500); });
-  setInterval(() => { if (!document.hidden && G.syncOn()) G.syncNow().catch(() => {}); }, 5 * 60000);
-  G.syncOnStart = () => { if (G.syncOn()) G.syncSoon(3000); };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { G.syncSoon(1500); G.startLater(1500); } });
+  window.addEventListener('online', () => G.startLater(1000));
+  setInterval(() => { if (!document.hidden && G.syncOn()) G.syncNow().catch(() => {}); else if (!document.hidden) G.startLater(10); }, 5 * 60000);
+  G.syncOnStart = () => { if (G.syncOn()) G.syncSoon(3000); else G.startLater(3000); };
 })(window.G);

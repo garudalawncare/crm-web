@@ -121,7 +121,8 @@
         ${G.fld('Choose a password', 'password', '', 'password', 'required minlength="8" autocomplete="new-password"')}
         ${G.fld('The same password again', 'password2', '', 'password', 'required minlength="8" autocomplete="new-password"')}
         <button class="btn block">Join</button></form>
-        <p class="small muted">Already have an account (invited back)? Use your usual email and password here too.</p></div>`;
+        <p class="small muted">Already have an account (invited back)? Use your usual email and password here too.</p></div>
+        ${G.gateOn() ? '<a class="btn alt block" href="#/">Back to sign in</a>' : ''}`;
     },
     after(root) {
       const f = root.querySelector('#jnForm'); if (!f) return;
@@ -133,7 +134,6 @@
     if (!inv) { G.warn('No invite code found in what was pasted. It looks like XXXX-XXXX-XXXX.'); return; }
     if (pw !== String(fd.get('password2') || '')) { G.warn('The two passwords are not the same.'); return; }
     if (G.syncOn()) { G.warn('This phone already syncs with a business. Sign out first (More → Account & sync).'); return; }
-    if (G.hasBusinessData()) { G.warn('This phone holds business data. A phone joins a team empty: back it up and erase it first (More → Backup), then join.'); return; }
     if (inv.server) {
       const s = inv.server; if (!/^https:\/\/[a-z0-9.-]+$/i.test(s.url) || /^sb_secret_/i.test(s.key)) { G.warn('That invite does not hold a usable server address.'); return; }
       if (P().server && (P().server.url !== s.url || P().server.key !== s.key) && !(await G.confirm('The invite is for another server than the one this phone is connected to. Use the invite’s server?', 'Use it', false))) return;
@@ -147,8 +147,8 @@
     if (!red.ok) { G.warn(red.error); return; }
     if (!red.data || !red.data.ok) { G.warn((red.data && red.data.why ? 'The invite did not work: ' + red.data.why : 'The invite did not work.') + (joined ? ' Your account was made; ask the owner for a new invite and use Join again with the same email and password.' : '')); return; }
     G.toast(`Welcome to ${red.data.membership.business_name || 'the team'}`);
-    await G.afterPassword(s);
-    location.hash = '#/account';
+    await G.afterPassword(s);   // login-first: the business's books come down and open (what this phone held is replaced)
+    if (location.hash === '#/join') location.hash = '#/';
   }
 
   // ---- the team's deletes, for the owner (owner's decision: an in-app list, not a phone notification) ----

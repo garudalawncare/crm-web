@@ -10,7 +10,11 @@
 (function (G) {
   'use strict';
   const S = () => G.db().settings;
-  G.gkey = () => String(S().googleKey || '').trim();
+  // The owner's switch (More → Settings → Maps · "Use Google Maps", owner, 3 Dec 2026): off, the key stays saved but every
+  // call to Google stops — on every phone and on the web, since it is a business setting — and everything falls back as with
+  // no key. Every call to Google goes through G.gkey().
+  G.mapsOff = () => !!S().googleOff;
+  G.gkey = () => G.mapsOff() ? '' : String(S().googleKey || '').trim();
   const online = () => navigator.onLine !== false;
   const fail = (code, msg) => Object.assign(new Error(msg || code), { code });
 
@@ -43,7 +47,7 @@
     return lib;
   };
   // Why maps are not available, in plain words (for the map area and the Optimize line).
-  G.mapsWhy = e => !e ? '' : e.code === 'nokey' ? 'no Google Maps key is set (More → Settings → Maps)'
+  G.mapsWhy = e => !e ? '' : e.code === 'nokey' ? (G.mapsOff() ? 'Google Maps is turned off (More → Settings → Maps)' : 'no Google Maps key is set (More → Settings → Maps)')
     : e.code === 'offline' ? 'there is no signal' : G.gmapsAuthFailed ? 'Google refused the Maps key (check it in More → Settings → Maps)' : 'Google Maps could not be reached';
 
   // ---------- where the business is (suggestions stay near it) ----------

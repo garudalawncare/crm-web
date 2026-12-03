@@ -35,7 +35,7 @@
       catch (e) { out.push({ name, ok: false, text: why(e), ms: Date.now() - t, stop: !!(e && e.stop) }); return null; }
     };
     // Google's library loads once per page (map.js): a check after it failed here needs the page reloaded first.
-    await step('Key', async () => { if (!G.gkey()) throw Object.assign(new Error('no Google Maps key is set (More → Settings → Maps)'), { stop: true }); return { text: 'a key is set (not shown here)' }; });
+    await step('Key', async () => { if (!G.gkey()) throw Object.assign(new Error(G.mapsWhy({ code: 'nokey' })), { stop: true }); return { text: 'a key is set (not shown here)' }; });
     const gm = await step('Maps library', async () => { try { const g = await G.gmaps(); return { value: g, text: 'loaded' }; } catch (e) { throw Object.assign(e, { stop: true }); } });
     const here = await step('Geocoding', async () => { const p = await G.geocode(address); if (!p) throw new Error('no position found for the address'); return { value: p, text: `found (${p.approx ? 'approximate' : 'exact'})` }; });
     const sug = await step('Places: suggestions', async () => {

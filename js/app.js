@@ -17,7 +17,12 @@
   const shutFor = (name, crewShut) => crewShut || (G.LOCK[name] && !G.can(G.LOCK[name]));
   G.render = function (keepScroll = true) {
     const parts = (location.hash.replace(/^#\/?/, '') || 'home').split('/');
-    const name = G.views[parts[0]] ? parts[0] : 'home';
+    // Login-first (stage L1): with no sign-in remembered on this phone, every address shows the sign-in page (Join a team
+    // stays open: an invite signs in too). The web version has its own gate (web/web.js). An expired sign-in is still
+    // remembered: the books open and the app asks to sign in again only to sync.
+    const gated = G.gateOn();
+    const name = gated ? (parts[0] === 'join' ? 'join' : 'signin') : G.views[parts[0]] ? parts[0] : 'home';
+    document.body.classList.toggle('gated', gated);
     const same = route.name === name && route.id === (parts[1] || null);
     if (route.name !== name && G.ticked) G.ticked.clear();   // ticked visits belong to the screen they were ticked on
     route = { name, id: parts[1] || null };

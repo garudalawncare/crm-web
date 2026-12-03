@@ -537,3 +537,7 @@ img.qr{display:block;width:200px;height:200px;margin:var(--s2) auto;background:#
 .mc-table{width:100%;border-collapse:collapse;font-size:var(--fs-label)}.mc-table td{padding:var(--s1) var(--s2);border-top:1px solid var(--line);vertical-align:top}
 .mc-table tr.ok td:first-child{color:var(--green);font-weight:700}.mc-table tr.bad td:first-child{color:var(--red);font-weight:700}.mc-table tr.skip{color:var(--muted)}
 .mc-map{display:none;height:260px;border-radius:var(--r-md);overflow:hidden;margin:var(--s3) 0}.mc-map.on{display:block}.mc-ref div{padding:2px 0;overflow-wrap:anywhere}.mc-copy{width:100%;font-family:monospace;font-size:12px}
+/* Login-first (stage L1): the sign-in page has no tabs, search or create — nothing opens before a sign-in */
+body.gated .tabbar,body.gated #searchBtn,body.gated #backBtn,body.gated .create-stack,body.gated .create-dim{display:none!important}
+.signin-head{text-align:center;margin:var(--s4,16px) 0 var(--s3,12px)}.signin-head img{width:72px;height:72px;border-radius:16px}
+.signin-head h2{margin:8px 0 2px}
