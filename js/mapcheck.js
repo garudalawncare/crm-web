@@ -92,9 +92,9 @@
         try { G.state.mapsCheck = { address, res: await run(address) }; } finally { running = false; G.render(); } };
     }
   };
-  G.act('mcCopy', async () => {
+  G.act('mcCopy', async (d, el) => {
     const st = G.state.mapsCheck || {}, t = textOf(st.res, G.cspRefusals);
-    try { await navigator.clipboard.writeText(t); G.toast('Copied'); } catch (e) { G.openSheet(`<h2>Maps check</h2><textarea class="mc-copy" rows="14" readonly>${h(t)}</textarea><div class="actions"><button class="btn alt" data-act="close">Close</button></div>`); }
+    try { await navigator.clipboard.writeText(t); G.fb(el, 'words', 'Copied ✓'); } catch (e) { G.openSheet(`<h2>Maps check</h2><textarea class="mc-copy" rows="14" readonly>${h(t)}</textarea><div class="actions"><button class="btn alt" data-act="close">Close</button></div>`); }
   });
   G.mapsCheckText = () => textOf((G.state.mapsCheck || {}).res, G.cspRefusals);
 })(window.G);

@@ -49,11 +49,10 @@
       const instr = [c.jobInstructions, prop && prop.jobInstructions, j.notes].filter(Boolean);
       G.setTitle('Visit');
       const block = tag => `<div><small>${tag === 'before' ? 'Before' : 'After'}</small><div class="photos">${photos.filter(p => p.tag === tag || (tag === 'after' && p.tag !== 'before')).map(p => `<img data-photo="${h(p.id)}" data-act="crewPhoto" data-id="${h(p.id)}" alt="">`).join('')}<button type="button" class="addphoto" data-act="visitPhoto" data-id="${id}" data-tag="${tag}">＋📷</button></div></div>`;
-      return `${G.arrivalBar ? G.arrivalBar(id) : ''}<div class="card visit-head">
+      return `${G.arrivalBar ? G.arrivalBar(id) : ''}${G.visitBand(v)}<div class="card visit-head">
           <div class="visit-cust"><b>${h(c.name)}</b></div>
           <div class="visit-addr wrap">${h(addr || 'No address')}</div>
           <div class="small muted mt">🕒 ${h([fmtDate(v.date), fmtTime(v.time)].filter(Boolean).join(' · '))}${j.title ? ' · ' + h(j.title) : ''}</div>
-          <div class="mt">${badge(v.status)}</div>
           <div class="visit-acts">${addr ? `<a class="btn alt sm" href="${G.mapUrl(addr, prop)}" target="_blank" rel="noopener">🧭 Navigate</a>` : ''}${phone ? `<a class="btn alt sm" href="${G.tel(phone)}">📞 Call</a><a class="btn alt sm" href="${G.sms(phone, G.onMyWayText(c, addr))}">🚗 On my way</a>` : ''}</div></div>
         ${v.status === 'scheduled' ? `<div class="card clock-card"><div class="small muted">Time clock${logged ? ' · ' + G.fmtHours(logged) + ' logged' : ''}</div>
           ${tmr ? `<div class="clock-row"><div class="clock-live" data-timer-start="${tmr.start}">${G.clockText(tmr.start)}</div><button class="btn red" data-act="clockOut" data-id="${id}">Clock out</button></div>`
@@ -69,8 +68,8 @@
         <div class="section-h"><h2>My time${logged ? ' · ' + G.fmtHours(logged) : ''}</h2><a href="#" data-act="addTime" data-job="${h(v.jobId)}" data-visit="${id}">+ Time</a></div>
         ${mine.length ? `<div class="list">${mine.map(t => `<div class="row${t.edited ? ' edited' : ''}" data-act="editTime" data-id="${t.id}"><div class="avatar sm">⏱</div><div class="main"><b>${h(G.fmtHours(t.minutes))}${G.timeSpan(t) ? ' · ' + h(G.timeSpan(t)) : ''}</b><small>${h([G.fmtDateY(t.date), t.note, G.timeEditedNote(t)].filter(Boolean).join(' · '))}</small></div></div>`).join('')}</div>` : ''}
         <div class="bottom-bar">${v.status === 'scheduled'
-          ? (v.date > G.today() ? `<button class="btn alt" data-act="futureVisit" data-id="${id}">For ${h(G.fmtShort(v.date))}</button>` : `<button class="btn" data-act="completeVisit" data-id="${id}">✓ Complete</button>`)
-          : `<button class="btn alt" data-act="uncompleteVisit" data-id="${id}">Set back to scheduled</button>`}</div>`;
+          ? (v.date > G.today() ? `<button class="btn alt" data-act="futureVisit" data-id="${id}">For ${h(G.fmtShort(v.date))}</button>` : `<button class="btn" data-act="completeVisit" data-id="${id}">Complete</button>`)
+          : `<button class="btn quiet" data-act="uncompleteVisit" data-id="${id}">Reopen</button>`}</div>`;
     }
   };
   // A crew photo is looked at, never deleted or shared off the phone.
@@ -138,7 +137,7 @@
     if (it.col === 'timesheets') { out.push(`${G.fmtHours(+d.minutes || 0)} on ${G.fmtDateY(d.date || '')}${d.edited ? ' (typed in or edited)' : ''}`); if (d.note) out.push(`Note: “${d.note}”`); return out; }
     const v = G.get('visits', it.rid), j = v && G.get('jobs', v.jobId), list = (j && j.checklist) || [];
     if (d.status === 'done') out.push('Marked done' + (d.completedAt ? ' (' + G.fmtDateY(d.completedAt) + ')' : ''));
-    if (d.status === 'scheduled') out.push('Set back to scheduled');
+    if (d.status === 'scheduled') out.push('Reopened');
     if (Array.isArray(d.checks)) { const have = (v && v.checks) || [], add = d.checks.filter(i => !have.includes(i)); if (add.length) out.push('Ticked: ' + add.map(i => list[i] || '#' + (i + 1)).join(', ')); }
     if ('notes' in d && (!v || d.notes !== (v.notes || ''))) out.push(d.notes ? `Note: “${d.notes}”` : 'Note cleared');
     const newp = (d.photos || []).filter(p => !((v && v.photos) || []).some(x => x.id === p.id)).length;

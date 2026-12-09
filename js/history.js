@@ -229,7 +229,7 @@
           <input type="file" id="pastFiles" multiple accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></div>
         <div id="pastPreview"></div>
         <div class="section-h"><h2>Loaded · ${bs.length}</h2></div>
-        ${bs.length ? `<div class="list">${bs.map(b => `<div class="row"><div class="avatar sm">📦</div><div class="main"><b>${b.count} invoices · ${money(b.total)}</b><small>${h(b.from ? G.fmtDateY(b.from) + ' – ' + G.fmtDateY(b.to) : '')} · loaded ${h(G.fmtDateY(b.date))}${b.newCustomers ? ' · ' + b.newCustomers + ' past customers added' : ''}</small></div><button class="btn red sm" data-act="pastRemove" data-id="${b.id}">Remove</button></div>`).join('')}</div>` : G.empty('Nothing loaded yet.')}`;
+        ${bs.length ? `<div class="list">${bs.map(b => `<div class="row"><div class="avatar sm">📦</div><div class="main"><b>${G.nOf(b.count, 'invoice', 'invoices')} · ${money(b.total)}</b><small>${h(b.from ? G.fmtDateY(b.from) + ' – ' + G.fmtDateY(b.to) : '')} · loaded ${h(G.fmtDateY(b.date))}${b.newCustomers ? ' · ' + b.newCustomers + ' past customers added' : ''}</small></div><button class="btn red sm" data-act="pastRemove" data-id="${b.id}">Remove</button></div>`).join('')}</div>` : G.empty('Nothing loaded yet.')}`;
     },
     after(root) {
       root.querySelector('#pastFiles').onchange = async e => {
@@ -251,7 +251,7 @@
       ${warn.length ? `<div class="note">${warn.map(w => '⚠ ' + h(w)).join('<br>')}</div>` : ''}
       <p class="small">Customers: <b>${auto.length}</b> matched to customers you have · <b>${nw.length}</b> will be added as past customers${ask.length ? ` · <b>${ask.length}</b> to check below` : ''}</p>
       ${ask.length ? `<div class="section-h"><h2>Same person?</h2></div><div class="list">${ask.map((g, i) => { const c = G.customer(g.match.cid), a = (G.propsOf(c.id)[0] || {}).address || c.billingAddress || ''; return `<label class="row"><input type="checkbox" data-same="${h(g.k)}"><div class="main"><b>${h(g.name)} · ${h(g.address)}${g.city ? ', ' + h(g.city) : ''}</b><small>in the app: ${h(c.name)}${a ? ' · ' + h(a) : ''} — ${h(g.match.why)}. Tick if it is the same person; otherwise they are added as a past customer.</small></div></label>`; }).join('')}</div>` : ''}
-      ${p.invs.length ? `<button class="btn block" id="pastGo">Load ${p.invs.length} invoices</button>` : '<p class="small muted">Nothing new to load.</p>'}</div>`;
+      ${p.invs.length ? `<button class="btn block" id="pastGo">Load ${G.nOf(p.invs.length, 'invoice', 'invoices')}</button>` : '<p class="small muted">Nothing new to load.</p>'}</div>`;
     const go = el.querySelector('#pastGo');
     if (go) go.onclick = () => {
       const ans = {}; el.querySelectorAll('[data-same]').forEach(x => { ans[x.dataset.same] = x.checked; });

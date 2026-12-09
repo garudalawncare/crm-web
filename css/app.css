@@ -1,5 +1,5 @@
 /* Garuda CRM design system.
-   Reference: Jobber's Atlantis tokens (@jobber/design), made a little larger for outdoor, phone-first use.
+   Reference: a published field-service design system's tokens, made a little larger for outdoor, phone-first use.
    Rule: only use the tokens below — no other font sizes, weights, spacings or radii. */
 
 @font-face{font-family:Inter;font-weight:400;font-display:swap;src:url(../fonts/inter-latin-400-normal.woff2) format('woff2')}
@@ -104,7 +104,8 @@ main{max-width:760px;margin:0 auto;padding:var(--s3) var(--s3) calc(160px + var(
 .list{background:#fff;border:1px solid var(--line);border-radius:var(--r-lg);overflow:hidden;margin-bottom:var(--s3)}
 .row{display:flex;align-items:center;gap:var(--s3);padding:var(--s3);border-bottom:1px solid var(--line);color:inherit;cursor:pointer;min-height:64px;background:#fff}
 .row:last-child{border-bottom:0}
-.row:active{background:var(--sage-soft)}
+/* pressed: only rows that open or do something light up; a plain line stays still (owner, 7 Dec) */
+a.row:active,label.row:active,.row[data-act]:active,.row[href]:active,.row a.main:active{background:var(--sage-soft)}
 .row .main{flex:1;min-width:0}
 .row .main b{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .row .main b.wrap{white-space:normal}
@@ -124,6 +125,8 @@ span.check{display:inline-flex;align-items:center;justify-content:center;cursor:
 .sel-bar b{flex:1}
 
 .badge{display:inline-block;padding:2px var(--s2);border-radius:999px;font-size:var(--fs-caption);font-weight:600;line-height:1.5;text-transform:capitalize;background:var(--sage-soft);color:var(--green);white-space:nowrap}
+/* Item 50 (owner, 8 Dec): a customer's tags in the header card, right under the name, at normal text size */
+.head-tags{display:flex;flex-wrap:wrap;gap:var(--s1);margin:2px 0 4px}.head-tags .badge{font-size:var(--fs-body);padding:2px var(--s2)}
 .b-draft,.b-scheduled{background:#eceeec;color:#4a554c}
 .b-sent,.b-active,.b-unpaid{background:var(--blue-soft);color:var(--blue)}
 .b-approved,.b-paid,.b-completed,.b-done,.b-converted,.b-invoiced{background:var(--sage-soft);color:var(--green)}
@@ -143,7 +146,7 @@ span.check{display:inline-flex;align-items:center;justify-content:center;cursor:
 
 /* ---------- buttons ---------- */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:var(--s2);border:0;border-radius:var(--r-sm);min-height:var(--tap);padding:var(--s2) var(--s4);font-size:var(--fs-body);font-weight:600;line-height:var(--lh-tight);background:var(--green);color:#fff;cursor:pointer;text-align:center}
-.btn:active{filter:brightness(.92)}
+.btn:active{filter:brightness(.92);transform:scale(.97)}   /* pressed: darker and a little smaller */
 .btn:disabled{opacity:.35}
 .btn.alt{background:var(--sage-soft);color:var(--green)}
 .btn.gold{background:var(--gold);color:#fff}
@@ -323,6 +326,12 @@ a.stat,.aging div[data-act],.bar-row[data-act]{cursor:pointer}
 a.block-link{display:block;color:inherit}
 .bottom-bar{position:fixed;left:0;right:0;bottom:calc(56px + var(--safe-b));z-index:19;display:flex;gap:var(--s2);padding:var(--s2) var(--s3);background:#fff;border-top:1px solid var(--line);box-shadow:0 -6px 16px -12px rgba(0,0,0,.3)}
 .bottom-bar .btn{flex:1;min-height:52px}
+.bottom-bar .btn.quiet{flex:0 0 auto;background:none;border:0;color:var(--green);text-decoration:underline;font-weight:600;padding:0 var(--s3)}
+/* the visit's state band (owner, 5 Dec): scheduled = the card with a green edge, done = solid green, skipped = grey */
+.vband{border-radius:var(--r-sm);padding:var(--s3) var(--s4);font-weight:700;margin:0 0 var(--s2)}
+.vb-sch{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--green);color:var(--ink)}
+.vb-done{background:var(--green);color:#fff}
+.vb-skip{background:#d9ddda;color:#3d4a40}
 .stepper{display:grid;grid-template-columns:var(--tap) 1fr var(--tap);gap:var(--s2);align-items:center}
 .stepper .btn{padding:0;min-width:var(--tap);font-size:var(--fs-title)}
 .stepper-val{text-align:center;line-height:1.1}.stepper-val b{display:block;font-size:var(--fs-display);font-variant-numeric:tabular-nums}.stepper-val small{font-size:var(--fs-caption);color:var(--muted)}
@@ -521,6 +530,7 @@ img.qr{display:block;width:200px;height:200px;margin:var(--s2) auto;background:#
 .gmap-box{width:100%;height:100%}
 
 /* leads (stage 3) */
+.lead-card{display:block;color:inherit;text-decoration:none}   /* the Today card is a link: laid out as a block like the other Today cards (defect, 7 Dec) */
 .lead-card .small{margin-top:2px}
 .lead-card.warn{border-left:4px solid var(--red, #b42318)}
 .badge.b-lead-new{background:#fdecc8;color:#7a4b00}.badge.b-lead-talking{background:#e0ecff;color:#1d3f7a}.badge.b-lead-quoted{background:#ede4ff;color:#4b2a85}
@@ -541,3 +551,35 @@ img.qr{display:block;width:200px;height:200px;margin:var(--s2) auto;background:#
 body.gated .tabbar,body.gated #searchBtn,body.gated #backBtn,body.gated .create-stack,body.gated .create-dim{display:none!important}
 .signin-head{text-align:center;margin:var(--s4,16px) 0 var(--s3,12px)}.signin-head img{width:72px;height:72px;border-radius:16px}
 .signin-head h2{margin:8px 0 2px}
+
+/* item 9 (7 Dec): a negative line is a credit, shown as one */
+.li-neg-note{display:none;grid-column:1/-1;color:var(--red)}
+.li-row.li-neg .li-neg-note{display:block}
+.li-row.li-neg [data-k=price]{color:var(--red);border-color:var(--red)}
+table.items tr.neg td{color:var(--red)}
+/* the invoice status reads as written (owner, 7 Dec: "Partly paid", not "Partly Paid") */
+.badge.lbl{text-transform:none}
+/* ---------- the button feedback standard (owner, 4 Dec; shape decided 7 Dec) ---------- */
+.tabbar a:active{background:var(--sage-soft)}   /* the bottom bar: a short tint on press */
+.btn{transition:background-color .15s,color .15s,box-shadow .15s}
+.btn.clean{background:#dfe5dc;color:var(--muted)}   /* Save with nothing to save */
+.btn.fb-ok{background:var(--sage-soft);color:var(--green);box-shadow:inset 0 0 0 2px var(--green)}   /* done: visibly not the green it was */
+.btn.alt.fb-ok,.btn.gold.fb-ok,.btn.red.fb-ok{background:var(--green);color:#fff;box-shadow:none}
+.btn.fb-fail{background:var(--red-soft);color:var(--red);box-shadow:inset 0 0 0 2px var(--red)}
+.btn.fb-busy,.btn.fb-busy:disabled{opacity:.85;cursor:progress}
+.fb-why,.form-err{color:var(--red);font-size:var(--fs-label);font-weight:600;margin:var(--s2) 0}
+input.fb-ok,select.fb-ok{border-color:var(--green)!important;box-shadow:0 0 0 2px var(--sage-soft)}
+.discard-ask{align-items:center}
+.green-t{color:var(--green)}
+.key-row{display:flex;align-items:center;gap:var(--s3);min-height:var(--tap)}.key-mask{letter-spacing:.08em}
+/* the Excel preview (owner, 7 Dec) */
+#xlView{position:fixed;inset:0;z-index:90;display:flex;flex-direction:column;background:var(--bg)}
+.xl-acts{display:flex;gap:var(--s2);padding:var(--s2);background:#fff;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.xl-acts .btn{flex:1 1 auto}
+.xl-tabs{margin:var(--s2) var(--s2) 0}
+.xl-body{flex:1;overflow:auto;padding:var(--s2);-webkit-overflow-scrolling:touch}
+.xl-meta{margin:0 0 var(--s2);font-size:var(--fs-label)}
+.xl-t{border-collapse:collapse;background:#fff;font-size:var(--fs-secondary)}
+.xl-t th,.xl-t td{border:1px solid var(--line);padding:4px 8px;white-space:nowrap;text-align:left}
+.xl-t th{background:var(--sage-soft);position:sticky;top:0}
+.xl-t td.n{text-align:right;font-variant-numeric:tabular-nums}

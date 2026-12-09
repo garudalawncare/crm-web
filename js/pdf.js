@@ -183,13 +183,15 @@
       props.forEach((p, k) => doc.text(p, bx, yL + 21 + k * 12)); yL += 21 + props.length * 12; }
     // 5. Dates + terms
     const paidDate = st === 'paid' ? (G.paymentsFor(inv.id).map(p => p.date).sort().pop() || '') : '';
-    const meta = [['Issued', G.fmtDateY(inv.issued)], ['Due', inv.due ? G.fmtDateY(inv.due) : '—'], ['Terms', G.termLabel(inv.payTerm || G.custTerm(inv.customerId))]]
+    // A revised invoice (a sent one changed after: the owner's decision of 8 Dec) says so, with the date, under the issue date.
+    const meta = [['Issued', G.fmtDateY(inv.issued)]].concat(inv.revisedAt ? [['Revised', G.fmtDateY(inv.revisedAt)]] : [])
+      .concat([['Due', inv.due ? G.fmtDateY(inv.due) : '—'], ['Terms', G.termLabel(inv.payTerm || G.custTerm(inv.customerId))]])
       .concat(paidDate && D.showPaidDate ? [['Paid', G.fmtDateY(paidDate)]] : []);
     let yR = by0;
     meta.forEach(([k, v]) => { doc.setFontSize(8.5); doc.setTextColor(...MUTED); doc.text(k, R - 120, yR + 2, { align: 'right' }); doc.setFontSize(10); doc.setTextColor(...INK); doc.text(v, R, yR + 2, { align: 'right' }); yR += 15; });
     // 14a. Late stamp
     if (D.lateStamp && st === 'overdue') { doc.setTextColor(179, 38, 30); doc.setDrawColor(179, 38, 30); doc.setLineWidth(1.5); doc.setFont('helvetica', 'bold'); doc.setFontSize(18);
-      doc.roundedRect(R - 112, yR + 6, 112, 26, 4, 4, 'S'); doc.text('PAST DUE', R - 56, yR + 24, { align: 'center' }); doc.setLineWidth(0.5); yR += 38; doc.setFont('helvetica', 'normal'); }
+      doc.roundedRect(R - 112, yR + 6, 112, 26, 4, 4, 'S'); doc.text('OVERDUE', R - 56, yR + 24, { align: 'center' }); doc.setLineWidth(0.5); yR += 38; doc.setFont('helvetica', 'normal'); }
     let y = Math.max(yL, yR) + 18;
     // 6. Line items (columns can be hidden; service date shown when lines have one)
     const showDate = (inv.items || []).some(x => x.date);
@@ -208,7 +210,7 @@
       y += hgt; doc.setDrawColor(...LINE); doc.line(40, y, R, y);
     });
     // 7-10. Totals
-    const rows = [['Subtotal', G.money(t.sub)]];
+    const rows = G.showSubtotal(inv, t, G.paymentsFor(inv.id).some(p => p.deposit)) ? [['Subtotal', G.money(t.sub)]] : [];   // owner, 7 Dec (point 8)
     const disc0 = t.refund ? t.origDisc : t.disc;
     if (disc0) rows.push([inv.discountPct ? `Discount ${inv.discountPct}%` : 'Discount', '-' + G.money(disc0)]);
     { const tr = G.taxRow(t); if (tr) rows.push([tr[0], G.money(tr[1])]); }
@@ -264,17 +266,18 @@
     if (q.title) { doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(...INK); doc.text(q.title, 40, y + 4); y += 14; }
     const main = q.items.filter(i => !i.optional || i.accepted), extra = q.items.filter(i => i.optional && !i.accepted);
     y = itemsTable(doc, main, y + 6);
-    const rows = [['Subtotal', G.money(t.sub)]];
+    const rows = G.showSubtotal(q, t, G.depositDue(q) - G.depositPaid(q) > 0.004) ? [['Subtotal', G.money(t.sub)]] : [];   // owner, 7 Dec (point 8)
     if (t.disc) rows.push(['Discount', '-' + G.money(t.disc)]);
     { const tr = G.taxRow(t); if (tr) rows.push([tr[0], G.money(tr[1])]); }
     rows.push(['Total', G.money(t.total), true]);
     y = totalsBlock(doc, rows, y);
     y = footerText(doc, q.notes, y);
-    if (G.depositDue(q)) y = totalsBlock(doc, [['Deposit required', G.money(G.depositDue(q)), true]], y - 10);
-    if (extra.length) {
+    { const left = r2l(G.depositDue(q) - G.depositPaid(q)); if (G.depositDue(q) && left > 0.004) y = totalsBlock(doc, [['Deposit required', G.money(left), true]], y - 10); }   // item 48 (7 Dec)
+    if (extra.length) {   // item 48 leftover (owner, 8 Dec): once the quote is approved, an extra left out was declined, and says so
+      const done = ['approved', 'converted'].includes(q.status);
       y = ensure(doc, y + 10, 40);
-      doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(...INK); doc.text('Optional add-ons (not included in the total)', 40, y + 8);
-      y = itemsTable(doc, extra, y + 16);
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(...INK); doc.text(done ? 'Declined add-ons (not included in the total)' : 'Optional add-ons (not included in the total)', 40, y + 8);
+      y = itemsTable(doc, done ? extra.map(i => Object.assign({}, i, { desc: 'Declined: ' + (i.desc || '') })) : extra, y + 16);
     }
     footerText(doc, S.quoteTerms, y);
     if (opt.raw) return doc;   // tests read the text, as for invoices and statements
@@ -289,7 +292,8 @@
     const pays = G.all('payments').filter(p => p.customerId === cid && !p.voided);
     const paidNums = p => G.allocsOf(p.id).filter(a => !a.reverses && a.kind === 'paid' && G.allocNet(a) > 0.004).map(a => (G.get('invoices', a.invoiceId) || {}).num).filter(Boolean);
     const refs = G.all('refunds').filter(x => x.customerId === cid);
-    const rows = invs.map(i => ({ date: i.issued, desc: `Invoice ${G.docNo(i)}`, amt: G.calcDoc(i).total }))
+    // Owner, 7 Dec (point 6): an invoice row carries its service names and every visit date ("May 6", the month as a word).
+    const rows = invs.map(i => ({ date: i.issued, desc: `Invoice ${G.docNo(i)}` + (sv => sv ? ' — ' + sv : '')(G.invServices(i)), amt: G.calcDoc(i).total }))
       .concat(pays.map(p => ({ date: p.date, desc: `Payment — ${p.method}${paidNums(p).length ? ' (inv #' + paidNums(p).join(', #') + ')' : ''}`, amt: -p.amount })))
       .concat(refs.map(x => ({ date: x.date, desc: `Refund — ${x.method}${x.invoiceId && G.get('invoices', x.invoiceId) ? ' (inv #' + G.get('invoices', x.invoiceId).num + ')' : ' (credit)'}`, amt: +x.amount })))
       .sort((a, b) => a.date.localeCompare(b.date));
@@ -300,17 +304,23 @@
     doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.setTextColor(...INK);
     doc.text('Date', 48, y + 13); doc.text('Description', 130, y + 13); doc.text('Amount', R - 100, y + 13, { align: 'right' }); doc.text('Balance', R - 8, y + 13, { align: 'right' });
     y += 20; doc.setFont('helvetica', 'normal');
-    let run = 0;
+    // The Date column has no year: a year row starts the list and marks each change of year. A long description wraps.
+    let run = 0, yr = '';
+    const descW = R - 160 - 130;
     rows.forEach(r => {
-      run = G.r2(run + r.amt); y = ensure(doc, y, 20);
-      doc.text(G.fmtDateY(r.date), 48, y + 14); doc.text(r.desc, 130, y + 14);
+      const y4 = String(r.date || '').slice(0, 4);
+      if (y4 !== yr) { yr = y4; y = ensure(doc, y, 36); doc.setFont('helvetica', 'bold'); doc.text(y4, 48, y + 13); doc.setFont('helvetica', 'normal'); y += 18; doc.setDrawColor(...LINE); doc.line(40, y, R, y); }
+      const dl = doc.splitTextToSize(r.desc, descW), rh = Math.max(20, dl.length * 11 + 9);
+      run = G.r2(run + r.amt); y = ensure(doc, y, rh);
+      doc.text(G.fmtShort(r.date), 48, y + 14); doc.text(dl, 130, y + 14);
       doc.text(G.money(r.amt), R - 100, y + 14, { align: 'right' }); doc.text(G.money(run), R - 8, y + 14, { align: 'right' });
-      y += 20; doc.setDrawColor(...LINE); doc.line(40, y, R, y);
+      y += rh; doc.setDrawColor(...LINE); doc.line(40, y, R, y);
     });
     const owe = G.customerBalance(cid), cr = G.customerCredit(cid), net = G.r2(owe - cr);
     // Deposits held for a quote are listed on their own lines, never taken off what is due.
     const held = G.heldDeposits(cid).map(p => [`Deposit held for quote ${G.docNo(G.get('quotes', p.quoteId))}`, G.money(p.amount)]);
-    y = totalsBlock(doc, [['Open invoices', G.money(owe)]].concat(cr ? [['Credit available', '-' + G.money(cr)]] : [])
+    // Owner, 7 Dec (point 7): "Open invoices" only when a credit or a held deposit line sits with it; else Balance due alone.
+    y = totalsBlock(doc, (cr || held.length ? [['Open invoices', G.money(owe)]] : []).concat(cr ? [['Credit available', '-' + G.money(cr)]] : [])
       .concat([[net < 0 ? 'Credit balance' : 'Balance due', G.money(Math.abs(net)), true]]).concat(held), y);
     footerText(doc, G.db().settings.terms, y);
     if (opt.raw) return doc;

@@ -67,7 +67,7 @@
       ['Date', p => p.date || '', p => h(day(p.date))],
       ['Customer', p => G.customer(p.customerId).name],
       ['Method', p => p.method || ''],
-      ['For', p => { const i = G.get('invoices', p.invoiceId); return i ? 'Invoice ' + G.docNo(i) : 'Credit'; }],
+      ['For', p => { const i = G.get('invoices', p.invoiceId); return i ? 'Invoice ' + G.docNo(i) : p.quoteId ? 'Deposit' : 'Credit'; }],   // item 63 (7 Dec)
       ['Reference', p => p.ref || ''],
       ['Amount', p => +p.amount || 0, null, 'money']] },
     expenses: { act: e => `data-act="editExpense" data-id="${h(e.id)}"`, cols: [
@@ -76,6 +76,8 @@
       ['Category', e => e.category || ''],
       ['Method', e => e.method || ''],
       ['Job', e => { const j = G.get('jobs', e.jobId); return j ? G.jobNo(j) + ' ' + G.customer(j.customerId).name : ''; }],
+      ['Note', e => e.note || ''],
+      ['Receipt', e => e.photoId ? 'yes' : '', e => e.photoId ? '🧾' : ''],   // item 51 (7 Dec)
       ['Amount', e => +e.amount || 0, null, 'money'],
       ['Tax', e => +e.tax || 0, null, 'money']] }
   };

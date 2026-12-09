@@ -12,8 +12,85 @@
   // G.toast is kept so old calls are harmless (it shows nothing). G.warn shows a problem or something
   // the owner must know (e.g. where a file was saved).
   G.toast = function () {};
-  G.warn = msg => showToast(msg);
+  // A problem found while a form was being saved is told in the form, above its buttons and scrolled into view — at the
+  // place it happened (owner's decision, 7 Dec: failure in words where it happened). Anything else keeps the bar.
+  let submitForm = null, submitAt = 0;
+  document.addEventListener('submit', e => { submitForm = e.target; submitAt = Date.now(); const old = e.target.querySelector(':scope .form-err'); if (old) old.remove(); }, true);
+  // the save's answer is what comes before the person does anything else (a sign-in can take a while): a tap or a key ends it
+  ['pointerdown', 'keydown'].forEach(t => document.addEventListener(t, () => { if (submitForm && Date.now() - submitAt > 400) submitForm = null; }, true));
+  const formErr = (f, msg) => {
+    let p = f.querySelector('.form-err');
+    if (!p) { p = document.createElement('p'); p.className = 'form-err'; p.setAttribute('role', 'alert');
+      const at = f.querySelector('.sticky-actions') || [...f.querySelectorAll('button')].filter(b => b.type !== 'button').pop(); if (at) at.before(p); else f.appendChild(p);
+      if (!f._errWired) { f._errWired = true; f.addEventListener('input', () => { const q = f.querySelector('.form-err'); if (q) q.remove(); }); } }
+    p.textContent = msg; try { p.scrollIntoView({ block: 'nearest' }); } catch (e) { /* not on screen */ }
+  };
+  G.warn = msg => { const f = submitForm; if (f && f.isConnected && Date.now() - submitAt < 20000) { formErr(f, msg); return; } showToast(msg); };
   G.warnAct = (msg, label, fn) => showToast(msg, label, fn);   // something to know, with one action
+
+  // ---------- button feedback (the owner's standard of 4 Dec; its shape decided 7 Dec) ----------
+  // · everyday success: a colour change at the tap, visibly different from before; nothing is held ('ok');
+  // · a rare action whose result leaves the screen (a file saved or downloaded, the clipboard): words ('words', "Saved ✓");
+  // · a failure, everyday or rare: words at the place it happened, with what went wrong under the button ('fail');
+  // · a working state only where there is a real wait (sync, Optimize): the button says so and takes no second tap ('busy').
+  // A state is kept by the button's key (data-fb, or data-act with its id, or its id) and put back after a redraw.
+  const fbState = new Map();
+  const fbKeyOf = el => !el || !el.dataset ? '' : el.dataset.fb || (el.dataset.act ? el.dataset.act + ':' + (el.dataset.id || el.dataset.val || el.dataset.cid || '') : el.id ? '#' + el.id : '');
+  const fbFind = key => key ? [...document.querySelectorAll('button, a.btn')].find(b => fbKeyOf(b) === key) || null : null;
+  const fbWhy = el => { const n = el.nextElementSibling; return n && n.classList.contains('fb-why') ? n : null; };
+  function fbPaint(el, st) {
+    if (!el) return;
+    if (el._fbOrig == null) el._fbOrig = el.innerHTML;
+    el.classList.remove('fb-ok', 'fb-fail', 'fb-busy');
+    el.innerHTML = st.text ? h(st.text) : el._fbOrig;
+    if (st.kind === 'busy') { el.classList.add('fb-busy'); el.disabled = true; el.setAttribute('aria-busy', 'true'); }
+    else { el.disabled = false; el.removeAttribute('aria-busy'); el.classList.add(st.kind === 'fail' ? 'fb-fail' : 'fb-ok'); }
+    let why = fbWhy(el);
+    if (st.kind === 'fail' && st.why) { if (!why) { why = document.createElement('p'); why.className = 'fb-why'; why.setAttribute('role', 'alert'); el.after(why); } why.textContent = st.why; }
+    else if (why) why.remove();
+  }
+  function fbClear(el) {
+    if (!el) return;
+    el.classList.remove('fb-ok', 'fb-fail', 'fb-busy'); el.disabled = false; el.removeAttribute('aria-busy');
+    if (el._fbOrig != null) { el.innerHTML = el._fbOrig; el._fbOrig = null; }
+    const w = fbWhy(el); if (w) w.remove();
+  }
+  G.fb = function (target, kind, text, opt = {}) {
+    const key = typeof target === 'string' ? target : fbKeyOf(target), el = typeof target === 'string' ? fbFind(target) : target;
+    const ms = opt.ms || (kind === 'ok' ? 1200 : kind === 'words' ? 1800 : kind === 'fail' ? 8000 : 0);
+    const st = { kind, text: text || '', why: opt.why || '' };
+    if (key) { const old = fbState.get(key); if (old && old.timer) clearTimeout(old.timer); fbState.set(key, st); }
+    fbPaint(el, st);
+    if (ms) st.timer = setTimeout(() => { if (key && fbState.get(key) !== st) return; if (key) fbState.delete(key); fbClear(key ? fbFind(key) : el); }, ms);
+    return el;
+  };
+  // A real wait: returns the function that ends it — end('ok'), end('fail', 'Sync failed', { why }), or end() to just stop.
+  G.fbBusy = (target, text) => { const key = typeof target === 'string' ? target : fbKeyOf(target); G.fb(target, 'busy', text);
+    return (kind, t2, opt) => { if (kind) return G.fb(key || target, kind, t2, opt); if (key) fbState.delete(key); fbClear(key ? fbFind(key) : target); }; };
+  G.fbBusyNow = target => { const st = fbState.get(typeof target === 'string' ? target : fbKeyOf(target)); return !!(st && st.kind === 'busy'); };
+  G.fbFindable = key => !!fbFind(key);
+  G.fbRestore = () => fbState.forEach((st, key) => { const el = fbFind(key); if (el) fbPaint(el, st); });   // after a redraw
+  G.fbState = key => fbState.get(key) || null;   // for the tests
+  // The button pressed last, for a result that arrives later (a file saved, shared or downloaded).
+  let lastBtn = null;
+  document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('button, a.btn'); if (b) lastBtn = { key: fbKeyOf(b), el: b, at: Date.now() }; }, true);
+  G.fbLast = () => lastBtn && Date.now() - lastBtn.at < 120000 ? (lastBtn.key || lastBtn.el) : null;
+  // A field that saves by itself when changed (a price per cut): its box turns colour for a moment.
+  G.fbField = el => { if (!el) return; el.classList.remove('fb-ok'); void el.offsetWidth; el.classList.add('fb-ok'); setTimeout(() => el.classList.remove('fb-ok'), 1200); };
+
+  // ---------- forms that stay on screen after Save (Settings and the like): data-keep ----------
+  // Save is grey while nothing has changed; a save that went through turns it colour at the tap, then grey again (nothing
+  // left to save) — itself the sign the save went through. Leaving the screen with changes not saved asks first.
+  const keepSave = f => [...f.querySelectorAll('button')].filter(b => b.type !== 'button').pop();
+  G.keepFormWire = root => root.querySelectorAll('form[data-keep]').forEach(f => {
+    f._dirty = false; const b = keepSave(f); if (!b) return;
+    if (!b.dataset.fb) b.dataset.fb = 'save:' + (f.id || 'form');
+    b.classList.add('clean');
+    const mark = e => { if (e && e.isTrusted === false && !e.detail) { /* a script's own event still counts */ } f._dirty = true; const b2 = keepSave(f); if (b2) b2.classList.remove('clean'); };
+    f.addEventListener('input', mark); f.addEventListener('change', mark);
+  });
+  G.saved = f => { if (!f) return; f._dirty = false; const b = keepSave(f); if (b) { b.classList.add('clean'); G.fb(b, 'ok'); } };
+  G.unsavedForm = () => [...document.querySelectorAll('#view form[data-keep]')].find(f => f._dirty) || null;
   function showToast(msg, actionLabel, fn, label2, fn2) {
     const t = $('#toast'); t.innerHTML = ''; t.hidden = false;
     const m = document.createElement('span'); m.textContent = msg; t.appendChild(m);
@@ -66,11 +143,17 @@
   // ---------- bottom sheet ----------
   let sheetGen = 0;
   G.sheetOpen = () => !$('#sheetWrap').hidden;
+  // G.sheetGone(fn): fn runs once when the open sheet goes, however it goes (Cancel, the dimmed area, Back, a save, another
+  // sheet in its place) — for a caller waiting on an answer (the fresh code), so it never waits for ever.
+  let gone = null; const fireGone = () => { const f = gone; gone = null; if (f) try { f(); } catch (e) { /* fine */ } };
+  G.sheetGone = fn => { gone = fn; };
   G.openSheet = function (html, onSubmit) {
+    fireGone();
     const s = $('#sheet'), gen = ++sheetGen;
     s.innerHTML = html; $('#sheetWrap').hidden = false; s.scrollTop = 0;
     document.body.classList.add('noscroll');
     const form = s.querySelector('form');
+    if (form && !form.hasAttribute('data-noask')) { const mark = () => { form._dirty = true; }; form.addEventListener('input', mark); form.addEventListener('change', mark); }
     if (form && onSubmit) {
       form.addEventListener('submit', async e => {
         e.preventDefault();
@@ -81,10 +164,27 @@
     }
     return s;
   };
-  G.closeSheet = function () { $('#sheetWrap').hidden = true; $('#sheet').innerHTML = ''; document.body.classList.remove('noscroll'); };
-  G.act('close', () => G.closeSheet());
+  G.closeSheet = function (quiet) {
+    // a problem told in the sheet's form just now never vanishes with it: it goes to the bar instead (never silence)
+    const fe = quiet === true ? null : $('#sheet .form-err'); if (fe && submitForm && Date.now() - submitAt < 20000) setTimeout(() => showToast(fe.textContent), 0);
+    $('#sheetWrap').hidden = true; $('#sheet').innerHTML = ''; document.body.classList.remove('noscroll'); fireGone(); };
+  // Closing by the person (Cancel, the dimmed area, Back) with changes typed asks first, in the sheet itself, in place of
+  // its buttons: "Discard your changes?" Keep editing / Discard. Closing after a save never asks.
+  G.closeSheetAsk = function () {
+    const f = $('#sheet form'); if (!f || !f._dirty) { G.closeSheet(); return true; }
+    const bar = f.querySelector('.sticky-actions'); if (!bar) { G.closeSheet(); return true; }
+    if (f.querySelector('.discard-ask')) return false;
+    const ask = document.createElement('div'); ask.className = 'actions sticky-actions discard-ask';
+    ask.innerHTML = '<span class="grow small"><b>Discard your changes?</b></span><button type="button" class="btn alt" data-keep-editing>Keep editing</button><button type="button" class="btn red" data-discard>Discard</button>';
+    bar.hidden = true; bar.before(ask);
+    ask.querySelector('[data-keep-editing]').onclick = e => { e.stopPropagation(); ask.remove(); bar.hidden = false; };
+    ask.querySelector('[data-discard]').onclick = e => { e.stopPropagation(); G.closeSheet(true); };
+    try { ask.scrollIntoView({ block: 'nearest' }); } catch (e) { /* fine */ }
+    return false;
+  };
+  G.act('close', () => G.closeSheetAsk());
   document.addEventListener('DOMContentLoaded', () => {
-    $('#sheetWrap').addEventListener('click', e => { if (e.target.id === 'sheetWrap') G.closeSheet(); });
+    $('#sheetWrap').addEventListener('click', e => { if (e.target.id === 'sheetWrap') G.closeSheetAsk(); });
   });
 
   G.confirm = (msg, yes = 'Delete', danger = true) => new Promise(res => {
@@ -94,7 +194,7 @@
   });
 
   G.prompt = (title, label, type = 'text') => new Promise(res => {
-    G.openSheet(`<h2>${h(title)}</h2><form>${G.fld(label, 'v', '', type, 'required autocomplete="off"')}${G.formEnd('OK')}</form>`, fd => { res(fd.get('v')); });
+    G.openSheet(`<h2>${h(title)}</h2><form data-noask>${G.fld(label, 'v', '', type, 'required autocomplete="off"')}${G.formEnd('OK')}</form>`, fd => { res(fd.get('v')); });
     const x = G.$('#sheet [data-act=close]'); if (x) x.addEventListener('click', () => res(null));
   });
 
@@ -104,7 +204,9 @@
     const t = String(text || '').toLowerCase(), digits = t.replace(/\D/g, '');
     return q.split(/\s+/).every(w => t.includes(w) || (/^\d{3,}$/.test(w.replace(/\D/g, '')) && digits.includes(w.replace(/\D/g, ''))));
   };
-  G.customerSearchText = c => [c.name, c.company, c.phone, c.phone2, c.email, c.billingAddress, (c.tags || []).join(' '), G.propsOf(c.id).map(p => p.address).join(' ')].join(' ');
+  // Item 49 (7 Dec): custom field values (a gate code) are searched too, the customer's and its properties'.
+  const customText = o => Object.values((o && o.custom) || {}).filter(v => typeof v === 'string' || typeof v === 'number').join(' ');
+  G.customerSearchText = c => [c.name, c.company, c.phone, c.phone2, c.email, c.billingAddress, (c.tags || []).join(' '), G.propsOf(c.id).map(p => p.address + ' ' + customText(p)).join(' '), customText(c)].join(' ');
 
   // Customer field for forms: a button that opens a searchable picker (name, address or phone).
   G.customerField = function (value, disabled) {
@@ -164,8 +266,10 @@
   };
 
   // ---------- form fields ----------
+  // Item 19 (7 Dec): a date field takes years 2000–2099 only; the browser refuses anything else at the field.
+  G.DATE_LIMITS = 'min="2000-01-01" max="2099-12-31"';
   G.fld = (label, name, val, type = 'text', extra = '') =>
-    `<label class="fld"><span>${label}</span><input name="${name}" type="${type}" value="${h(val)}" ${extra}></label>`;
+    `<label class="fld"><span>${label}</span><input name="${name}" type="${type}" value="${h(val)}" ${type === 'date' && !/\bmin=/.test(extra) ? G.DATE_LIMITS + ' ' : ''}${extra}></label>`;
   G.area = (label, name, val, extra = '') => `<label class="fld"><span>${label}</span><textarea name="${name}" ${extra}>${h(val)}</textarea></label>`;
   G.sel = (label, name, val, opts, extra = '') => `<label class="fld"><span>${label}</span><select name="${name}" ${extra}>${opts.map(o => {
     const [v, t] = Array.isArray(o) ? o : [o, o]; return `<option value="${h(v)}" ${String(v) === String(val) ? 'selected' : ''}>${h(t)}</option>`;
@@ -196,10 +300,11 @@
   };
   function liRow(i, optional) {
     const meta = [i.date ? G.fmtShort(i.date) : '', i.where || ''].filter(Boolean).join(' · ');
-    return `<div class="li-row" data-date="${h(i.date || '')}" data-where="${h(i.where || '')}" data-sid="${h(i.serviceId || '')}" data-job="${h(i.jobId || '')}">
+    return `<div class="li-row" data-date="${h(i.date || '')}" data-where="${h(i.where || '')}" data-sid="${h(i.serviceId || '')}" data-job="${h(i.jobId || '')}" data-visits="${h((i.visitIds || []).join(','))}">
       <div class="li-d"><input type="text" class="li-desc" placeholder="Service or item" data-k="desc" value="${h(i.desc)}" aria-label="Description">${meta ? `<div class="li-meta">${h(meta)}</div>` : ''}</div>
       <label class="li-q"><small>Qty</small><input type="number" inputmode="decimal" step="any" min="0" data-k="qty" value="${h(i.qty)}"></label>
       <label class="li-p"><small>Price $</small><input type="number" inputmode="decimal" step="0.01" data-k="price" placeholder="0.00" value="${h(i.price)}"></label>
+      <div class="li-neg-note small">A credit: this line lowers the total</div>
       <div class="li-checks"><label ${G.taxShown() ? '' : 'hidden'}><input type="checkbox" data-k="taxable" ${i.taxable === false ? '' : 'checked'}> ${h(G.taxName())}</label>
         ${optional ? `<label><input type="checkbox" data-k="optional" ${i.optional ? 'checked' : ''}> Optional</label>` : ''}</div>
       <button type="button" class="li-x" aria-label="Remove line">✕</button></div>`;
@@ -207,12 +312,16 @@
   G.wireItems = function (sheet) {
     const box = sheet.querySelector('#liRows'); if (!box) return;
     const upd = () => {
-      const iss = sheet.querySelector('[name=issued]'), rate = G._editTaxRate !== undefined ? G._editTaxRate : G.rateOn((iss && iss.value) || G.today());
+      const nt = sheet.querySelector('[name=noTax]'), rate = nt && nt.checked ? 0 : G._editTaxRate !== undefined ? G._editTaxRate : G.taxNow();   // tax model (7 Dec): the switch's rate; an invoice can be set to no tax
       const t = G.calc(G.readItems(sheet, true), +sheet.querySelector('#liDisc').value || 0, +sheet.querySelector('#liPct').value || 0, G._editDiscMode === undefined ? 'ntFirst' : G._editDiscMode, rate);
       const optTotal = G.readItems(sheet, true).filter(i => i.optional).reduce((a, i) => a + i.qty * i.price, 0);
-      sheet.querySelector('#liTotal').innerHTML = `Subtotal ${money(t.sub)}${t.disc ? '<br>Discount −' + money(t.disc) : ''}${t.tax || G.taxShown() ? `<br>${h(G.taxName())} ${money(t.tax)}` : ''}<br><b>Total ${money(t.total)}</b>${optTotal ? `<br><span class="muted">+ optional items ${money(optTotal)}</span>` : ''}`;
+      const subOn = G.showSubtotal(null, t, t.tax || G.taxShown());   // owner, 7 Dec (point 8)
+      sheet.querySelector('#liTotal').innerHTML = `${subOn ? `Subtotal ${money(t.sub)}` : ''}${t.disc ? '<br>Discount −' + money(t.disc) : ''}${t.tax || G.taxShown() ? `<br>${h(G.taxName())} ${money(t.tax)}` : ''}${subOn ? '<br>' : ''}<b>Total ${money(t.total)}</b>${optTotal ? `<br><span class="muted">+ optional items ${money(optTotal)}</span>` : ''}`;
     };
     const add = i => { box.insertAdjacentHTML('beforeend', liRow(i, !!box.dataset.optional)); upd(); };
+    // Item 9 (7 Dec): a negative price is allowed (a credit) and shown as one, in red with a note.
+    const markNeg = () => box.querySelectorAll('.li-row').forEach(r => r.classList.toggle('li-neg', +r.querySelector('[data-k=price]').value < 0));
+    box.addEventListener('input', markNeg); new MutationObserver(markNeg).observe(box, { childList: true }); markNeg();
     sheet.querySelector('#liAdd').onclick = () => add({ desc: '', qty: 1, price: '', taxable: true });
     sheet.querySelector('#liSvc').onclick = () => {
       const list = G.all('services').slice().sort((a, b) => (a.sort || 0) - (b.sort || 0));
@@ -243,7 +352,7 @@
     const it = {
       desc: r.querySelector('[data-k=desc]').value.trim(),
       qty: +r.querySelector('[data-k=qty]').value || 0,
-      price: +r.querySelector('[data-k=price]').value || 0,
+      price: (v => v === '' ? '' : +v || 0)(r.querySelector('[data-k=price]').value.trim()),   // item 53 (7 Dec): blank = no price set; 0 = $0
       taxable: r.querySelector('[data-k=taxable]').checked
     };
     const o = r.querySelector('[data-k=optional]'); if (o && o.checked) it.optional = true;
@@ -251,12 +360,13 @@
     if (r.dataset.sid) it.serviceId = r.dataset.sid;
     if (r.dataset.job) it.jobId = r.dataset.job;
     if (r.dataset.where) it.where = r.dataset.where;
+    if (r.dataset.visits) it.visitIds = r.dataset.visits.split(',').filter(Boolean);   // the visits this line bills (7 Dec: a visit is linked by its line)
     return it;
   }).filter(i => loose || i.desc || i.price);
 
   // ---------- badges, rows ----------
   G.badge = s => `<span class="badge b-${h(s)}">${h(String(s).replace('_', ' '))}</span>`;
-  G.invBadge = inv => `<span class="badge t-${G.invTone(inv)}">${h(G.invLabel(inv))}</span>`;
+  G.invBadge = inv => `<span class="badge lbl t-${G.invTone(inv)}">${h(G.invLabel(inv))}</span>`;
   G.empty = msg => `<div class="list"><div class="empty">${msg}</div></div>`;
 
   // ---------- photos ----------
@@ -310,20 +420,74 @@
 
   // Save a file and open the Android share sheet (save to Drive, WhatsApp to yourself, print…).
   // In a browser it downloads instead.
+  // Every file save says how it went, on the button that asked for it (the button feedback standard, owner 7 Dec): words
+  // for a success that leaves the screen ("Shared ✓", "Downloaded ✓"), what went wrong for a failure — never silence. The
+  // result: true when shared, false when cancelled or failed, 'download' in a browser (item 39). On the phone an Excel file
+  // opens in the preview first (opt.sheets), and a backup or a QuickBooks file offers Save and Share (opt.choose).
   G.saveFile = async function (name, data, mime, isBase64, opt = {}) {
     // PDFs open in the app first; Share / Save on the viewer come back here with opt.direct.
     if (mime === 'application/pdf' && isBase64 && !opt.direct && G.pdfView) return G.pdfView(name, data);
-    const P = G.native();
+    const P = G.native(), btn = opt.btn || G.fbLast();
+    if (P && P.Filesystem && !opt.direct) {
+      if (opt.sheets && G.xlView) return G.xlView(name, data, opt.sheets, opt.meta);
+      if (opt.choose && G.fileChoice) return G.fileChoice(name, data, mime, isBase64, opt);
+    }
     if (P && P.Filesystem && P.Share) {
       try {
         const r = await P.Filesystem.writeFile(isBase64 ? { path: name, data, directory: 'CACHE' } : { path: name, data, directory: 'CACHE', encoding: 'utf8' });
         await P.Share.share({ title: name, url: r.uri, dialogTitle: name });
-      } catch (e) { if (!/cancel/i.test(e.message || '')) G.warn('Could not share file: ' + (e.message || e)); }
-      return;
+        if (btn) G.fb(btn, 'words', 'Shared ✓');
+        return true;
+      } catch (e) {
+        if (/cancel/i.test(e.message || '')) return false;
+        const why = String((e && e.message) || e);
+        if (btn && (typeof btn !== 'string' || G.fbFindable(btn))) G.fb(btn, 'fail', 'Could not share', { why }); else G.warn('Could not share the file: ' + why);
+        return false;
+      }
     }
-    const blob = isBase64 ? await (await fetch(`data:${mime};base64,${data}`)).blob() : new Blob([data], { type: mime });
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
-    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    try {
+      const blob = isBase64 ? await (await fetch(`data:${mime};base64,${data}`)).blob() : new Blob([data], { type: mime });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    } catch (e) {
+      const why = String((e && e.message) || e);
+      if (btn && (typeof btn !== 'string' || G.fbFindable(btn))) G.fb(btn, 'fail', 'Could not download', { why }); else G.warn('Could not download the file: ' + why);
+      return false;
+    }
+    if (btn) G.fb(btn, 'words', 'Downloaded ✓');
+    return 'download';
+  };
+  // Save a copy in Documents/GarudaCRM on the phone (where PDF Save already puts files). { ok } or { ok: false, why }.
+  G.saveToPhone = async function (name, data, isBase64) {
+    const P = G.native(); if (!P || !P.Filesystem) return { ok: false, why: 'only in the app on a phone' };
+    try { await P.Filesystem.writeFile(Object.assign({ path: 'GarudaCRM/' + name, data, directory: 'DOCUMENTS', recursive: true }, isBase64 ? {} : { encoding: 'utf8' })); return { ok: true }; }
+    catch (e) { return { ok: false, why: String((e && e.message) || e) }; }
+  };
+  // Open a file in another app — Android's "Open with": straight to the app set for it, or asked once ("Always"). It needs
+  // the file opener added to the phone app (owner, 7 Dec: "Open in Excel"), so it works from the APK that carries it.
+  G.openWith = async function (name, data, mime, isBase64) {
+    const P = G.native();
+    if (!P || !P.FileOpener) return { ok: false, why: 'This needs the next update of the app. Use Share or Save for now.' };
+    try {
+      const r = await P.Filesystem.writeFile(isBase64 ? { path: name, data, directory: 'CACHE' } : { path: name, data, directory: 'CACHE', encoding: 'utf8' });
+      await P.FileOpener.open({ filePath: r.uri, contentType: mime, openWithDefault: true });
+      return { ok: true };
+    } catch (e) {
+      const m = String((e && e.message) || e);
+      return { ok: false, why: /activity not found|no app/i.test(m) ? 'No app on this phone opens this kind of file.' : m };
+    }
+  };
+  // A backup or a QuickBooks file on the phone (owner, 7 Dec): Save and Share, no preview. A backup with no password is
+  // not saved where other apps can read it (as the daily backups): Share only, saying why.
+  G.fileChoice = function (name, data, mime, isBase64, opt = {}) {
+    G.openSheet(`<h2>${h(name)}</h2>
+      ${opt.noSave ? '<p class="small muted">Not encrypted, so it is not saved where other apps on this phone can read it. Share it to a safe place.</p>' : '<p class="small muted">Save puts it in Documents/GarudaCRM on this phone; Share sends it to another app.</p>'}
+      <div class="actions">${opt.noSave ? '' : '<button class="btn alt" id="fcSave" data-fb="fcSave">Save</button>'}<button class="btn" id="fcShare" data-fb="fcShare">Share</button></div>
+      <button class="btn alt block" data-act="close">Close</button>`);
+    const sv = G.$('#fcSave'), sh = G.$('#fcShare');
+    if (sv) sv.onclick = async () => { const r = await G.saveToPhone(name, data, isBase64); if (r.ok) G.fb('fcSave', 'words', 'Saved ✓'); else G.fb('fcSave', 'fail', 'Could not save', { why: r.why }); };
+    sh.onclick = () => G.saveFile(name, data, mime, isBase64, { direct: true, btn: 'fcShare' });
+    return 'choice';
   };
 
   // Shared PDFs / CSVs / backups are written to the cache only to hand them to the share sheet; clear them on start.
@@ -331,7 +495,7 @@
     const P = G.native(); if (!P || !P.Filesystem) return;
     try {
       const ls = await P.Filesystem.readdir({ path: '', directory: 'CACHE' });
-      for (const n of ls.files.map(f => typeof f === 'string' ? f : f.name).filter(n => /\.(pdf|csv|json)$/i.test(n))) await P.Filesystem.deleteFile({ path: n, directory: 'CACHE' });
+      for (const n of ls.files.map(f => typeof f === 'string' ? f : f.name).filter(n => /\.(pdf|csv|json|xlsx)$/i.test(n))) await P.Filesystem.deleteFile({ path: n, directory: 'CACHE' });
     } catch (e) { /* nothing to clean */ }
   };
 

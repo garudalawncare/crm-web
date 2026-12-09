@@ -59,6 +59,8 @@
   const show = (f, v) => {
     if (v == null || v === '') return '—';
     if (typeof v === 'boolean') return v ? 'yes' : 'no';
+    // Item 52 (7 Dec): a stored time (milliseconds since 1970) is shown as a date and time, not the raw number.
+    if (typeof v === 'number' && v > 946684800000 && v < 4102444800000 && /At$|^at$|Until$|^start$|^end$/.test(f)) return when(v);
     if (typeof v === 'number') return MONEYF.test(f) ? G.money(v) : String(v);
     if (Array.isArray(v)) return v.length + (v.length === 1 ? ' item' : ' items');
     if (typeof v === 'object') return 'changed';

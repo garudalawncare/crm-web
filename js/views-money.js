@@ -7,19 +7,23 @@
   // ---------- shared rows ----------
   G.invoiceRows = (list, opt = {}) => `<div class="list">${list.map(i => {
     const s = G.invStatus(i), bal = G.balanceOf(i), tot = G.calcDoc(i).total, open = G.isOpenInv(i);
+    // On the customer's own page (owner, 7 Dec): the date, the number, what it was for and when, the amount, the status.
+    if (opt.cust) { const sv = G.invServices(i);
+      return `<a class="row" href="#/invoice/${i.id}"><div class="main"><b>${h(G.fmtDateY(i.issued))} · ${G.docNo(i)}</b>${sv ? `<small>${h(sv)}</small>` : ''}</div>
+      <div class="right"><div class="amt t-${G.invTone(i)}">${money(open ? bal : tot)}</div>${G.invBadge(i)}</div></a>`; }
     return `<a class="row" href="#/invoice/${i.id}"><div class="main"><b>${G.docNo(i)} · ${h(G.customer(i.customerId).name)}</b>
-      <small>${h(fmtDate(i.issued))}${s === 'overdue' ? ` · <span class="red-t">${G.nDays(G.daysOverdue(i))} overdue</span>` : i.due && s !== 'paid' && s !== 'void' ? ' · due ' + h(fmtDate(i.due)) : ''}${i.awaiting && open ? ' · ⏳ e-Transfer' : ''}${open && G.customerCredit(i.customerId) > 0 ? ` · <span class="credit-chip">💳 ${money(G.customerCredit(i.customerId))} credit</span>` : ''}${i.sentAt && open ? ' · sent ' + h(G.fmtShort(i.sentAt)) : ''}</small></div>
+      <small>${h(fmtDate(i.issued))}${s === 'overdue' ? ` · <span class="red-t">${G.nDays(G.daysOverdue(i))} overdue</span>` : ''}${open && G.customerCredit(i.customerId) > 0 ? ` · <span class="credit-chip">💳 ${money(G.customerCredit(i.customerId))} credit</span>` : ''}${i.sentAt && open ? ' · sent ' + h(G.fmtShort(i.sentAt)) : ''}</small></div>
       <div class="right"><div class="amt t-${G.invTone(i)}">${money(open ? bal : tot)}</div>${G.invBadge(i)}</div></a>`;
   }).join('')}</div>`;
   G.paymentRows = list => `<div class="list">${list.map(p => { const inv = G.get('invoices', p.invoiceId);
     return `<a class="row" ${inv ? `href="#/invoice/${inv.id}"` : `href="#/customer/${p.customerId}"`}><div class="avatar sm">${p.refund ? '↩' : inv ? '💵' : '💳'}</div><div class="main"><b>${h(G.customer(p.customerId).name)}</b><small>${h(fmtDate(p.date))} · ${h(p.method)}${inv ? ' · inv ' + G.docNo(inv) : ' · credit'}${p.ref ? ' · ' + h(p.ref) : ''}</small></div><span class="amt">${money(p.amount)}</span></a>`; }).join('')}</div>`;
   G.expenseRows = list => `<div class="list">${list.map(e => { const j = G.get('jobs', e.jobId);
-    return `<div class="row" data-act="editExpense" data-id="${e.id}"><div class="avatar sm">${e.photoId ? '🧾' : '💸'}</div><div class="main"><b>${h(e.vendor || e.category)}</b><small>${h(fmtDate(e.date))} · ${h(e.category)}${e.method ? ' · ' + h(e.method) : ''}${j ? ' · job #' + j.num + ' ' + h(G.customer(j.customerId).name) : ''}</small></div><span class="amt">${money(e.amount)}</span></div>`; }).join('')}</div>`;
+    return `<div class="row" data-act="editExpense" data-id="${e.id}"><div class="avatar sm">${e.photoId ? '🧾' : '💸'}</div><div class="main"><b>${h(e.vendor || e.category)}</b><small>${h(fmtDate(e.date))} · ${h(e.category)}${e.method ? ' · ' + h(e.method) : ''}${j ? ' · job #' + j.num + ' ' + h(G.customer(j.customerId).name) : ''}${e.photoId ? ' · 🧾 receipt' : ''}</small>${e.note ? `<small class="muted">${h(e.note)}</small>` : ''}</div><span class="amt">${money(e.amount)}</span></div>`; }).join('')}</div>`;
   G.unbilledRows = rows => `<div class="list">${rows.map(r => {
     const nv = r.data.visitIds.length, days = G.daysBetween(r.since, G.today());
     return `<div class="row"><a class="main" href="${r.total ? '#/customer/' + r.cid : '#/job/' + r.jobs[0].id}"><b>${h(G.customer(r.cid).name)}</b>
       <small>${r.jobs.map(j => h(j.title)).join(', ')}${nv ? ` · ${nv} visit${nv > 1 ? 's' : ''}` : ''}${days > 0 ? ` · since ${h(G.fmtShort(r.since))}` : ''}</small></a>
-      <div class="right"><div class="amt">${r.total ? money(r.total) : '<a class="gold-t" href="#/job/' + r.jobs[0].id + '">No price set</a>'}</div><button class="btn gold sm" data-act="invoiceCustomer" data-cid="${r.cid}">Invoice</button></div></div>`;
+      <div class="right"><div class="amt">${r.data.items.some(i => i.price === '') ? '<a class="gold-t" href="#/job/' + r.jobs[0].id + '">No price set</a>' : money(r.total)}</div><button class="btn gold sm" data-act="invoiceCustomer" data-cid="${r.cid}">Invoice</button></div></div>`;
   }).join('')}</div>`;
   // Who owes me money: open invoices by customer, oldest due first, with a one-tap reminder text.
   G.owingRows = function (limit) {
@@ -28,7 +32,7 @@
     const rows = Object.entries(by).map(([cid, invs]) => ({ cid, invs, bal: r2(invs.reduce((s, i) => s + G.balanceOf(i), 0)), late: Math.max(...invs.map(G.daysOverdue)) }))
       .sort((a, b) => b.late - a.late || b.bal - a.bal);
     return { rows, html: rows.length ? `<div class="list">${rows.slice(0, limit || 999).map(r => { const c = G.customer(r.cid), oldest = r.invs.sort((a, b) => (a.due || '').localeCompare(b.due || ''))[0];
-      return `<div class="row"><a class="main" href="#/customer/${r.cid}"><b>${h(c.name)}</b><small>${r.invs.length} invoice${r.invs.length > 1 ? 's' : ''}${r.late ? ` · <span class="red-t">${G.nDays(r.late)} overdue</span>` : oldest.due ? ' · due ' + h(G.fmtShort(oldest.due)) : ''}${r.invs.some(i => i.awaiting) ? ' · ⏳ e-Transfer' : ''}</small></a>
+      return `<div class="row"><a class="main" href="#/customer/${r.cid}"><b>${h(c.name)}</b><small>${r.invs.length} invoice${r.invs.length > 1 ? 's' : ''}${r.late ? ` · <span class="red-t">${G.nDays(r.late)} overdue</span>` : oldest.due ? ' · due ' + h(G.fmtShort(oldest.due)) : ''}</small></a>
         <div class="right"><div class="amt ${r.late ? 'owe' : ''}">${money(r.bal)}</div>${c.phone || c.phone2 ? `<a class="btn alt sm" data-remind="${oldest.id}" href="${G.sms(c.phone2 || c.phone, G.reminderText(oldest))}">💬 Remind</a>` : ''}</div></div>`; }).join('')}</div>` : '' };
   };
   G.reminderText = inv => { const c = G.customer(inv.customerId), S = G.db().settings; return G.fill(S.reminderText, { first_name: G.firstName(c), business: S.bizName, invoice_number: inv.num, balance: money(G.customerBalance(inv.customerId) || G.balanceOf(inv)), email: S.email, due_date: G.fmtShort(inv.due) }); };
@@ -40,7 +44,7 @@
       const t = G.today(), month = t.slice(0, 7), S = G.db().settings;
       if (!G.all('customers').length) return `<div class="card hero"><h2>Welcome to Garuda CRM 👋</h2>
         <p>Your private business app. It works with no internet${G.syncOn && G.syncOn() ? '; your data syncs with your business\'s server' : '; everything stays on this phone'}.</p>
-        <ol class="steps"><li>Check your details in <a href="#/settings">Settings</a></li><li>Add customers — or <a href="#/import">import them from a CSV file</a></li><li>Schedule jobs (one-time or recurring)</li><li>Complete visits → invoice → get paid</li></ol>
+        <ol class="steps"><li>Check your details in <a href="#/settings">Settings</a>: tax, and the payment methods you take</li><li>Add customers — or <a href="#/import">import them from a CSV file</a></li><li>Schedule jobs (one-time or recurring)</li><li>Complete visits → invoice → get paid</li></ol>
         <button class="btn block" data-act="newCustomer">+ Add first customer</button></div>`;
       const todays = G.visitsOn(t), done = todays.filter(v => v.status === 'done').length;
       const skipped = todays.filter(v => v.status === 'skipped').length, left = todays.length - done - skipped;
@@ -69,7 +73,7 @@
             <div><b>${done}/${todays.length}</b><span>done</span></div></div>
           <div class="bar"><i style="width:${pct}%"></i></div>
           <div class="small muted">${done === todays.length ? 'All done for today 🎉' : left + ' to go'}${skipped ? ' · ' + skipped + ' skipped' : ''} · ${money(worth)} before tax</div>`
-          : '<p class="small muted" style="margin:var(--s2) 0 0">Nothing scheduled today. Tap ＋ at the top right to add a job.</p>'}</a>`;
+          : '<p class="small muted" style="margin:var(--s2) 0 0">Nothing scheduled today. Tap Create in the bottom bar to add a job.</p>'}</a>`;
       return `<div class="greet">${greeting()}${S.owner ? ', ' + h(S.owner.split(' ')[0]) : ''} · <span class="muted">${h(G.fmtDateY(t))}</span></div>
         ${G.arrivalBar()}
         ${G.leadsTodayCard ? G.leadsTodayCard() : ''}
@@ -96,22 +100,18 @@
     const t = G.today(), n = (k, s, p) => `${k} ${k === 1 ? s : p || s + 's'}`;
     const missed = G.all('visits').filter(v => v.status === 'scheduled' && v.date < t && (G.get('jobs', v.jobId) || {}).status === 'active');
     const unb = G.unbilled(), open = G.all('invoices').filter(G.isOpenInv);
-    const overdue = open.filter(i => G.invStatus(i) === 'overdue'), awaiting = open.filter(i => i.awaiting), promised = open.filter(i => i.promised && i.promised <= t);
+    const overdue = open.filter(i => G.invStatus(i) === 'overdue');
     const drafts = G.all('invoices').filter(i => i.status === 'draft');
     const approved = G.all('quotes').filter(q => q.status === 'approved');
     const followUp = G.all('quotes').filter(q => G.quoteStatus(q) === 'sent' && q.sentAt && G.daysBetween(q.sentAt, t) >= 7);
     const rows = [];
     if (missed.length) rows.push(['#/schedule', 'missed:open', '⚠', n(missed.length, 'past visit') + ' not completed', 'Complete, skip or reschedule them', 'red-t']);
-    const unbSum = unb.reduce((s, r) => s + r.total, 0), noPrice = unb.filter(r => !r.total).length;
-    if (unb.length) rows.push(['#/invoices', 'inv:toinvoice', '🧾', n(unb.length, 'customer') + ' to invoice' + (unbSum ? ' · ' + money(unbSum) : ''), 'Completed work not billed yet' + (noPrice ? ` · ${noPrice} with no price set` : ''), 'gold-t']);
-    if (overdue.length) rows.push(['#/owing', '', '💰', n(overdue.length, 'overdue invoice') + ' · ' + money(overdue.reduce((s, i) => s + G.balanceOf(i), 0)), 'Tap Remind to text the customer', 'red-t']);
-    if (promised.length) rows.push(['#/owing', '', '🤝', n(promised.length, 'promised payment') + ' due', promised.map(i => G.customer(i.customerId).name).slice(0, 3).join(', '), '']);
-    if (awaiting.length) rows.push(['#/invoices', 'inv:awaiting', '⏳', n(awaiting.length, 'e-Transfer') + ' to check', 'Marked “waiting for e-Transfer” — record it once it arrives', '']);
+    const noPrice = unb.filter(r => r.data.items.some(i => i.price === '')).length;   // item 53: a price left blank, not a deliberate $0
+    if (unb.length) rows.push(['#/invoices', 'inv:toinvoice', '🧾', n(unb.length, 'customer') + ' to invoice',   /* owner, 7 Dec (point 12): counts only; the money is in the sections below */ 'Completed work not billed yet' + (noPrice ? ` · ${noPrice} with no price set` : ''), 'gold-t']);
+    if (overdue.length) rows.push(['#/owing', '', '💰', n(overdue.length, 'overdue invoice'), 'Tap Remind to text the customer', 'red-t']);
     if (approved.length) rows.push(['#/quotes', 'quote:approved', '✅', n(approved.length, 'approved quote') + ' to schedule', 'Create the job from the quote', 'gold-t']);
     if (followUp.length) rows.push(['#/quotes', 'quote:open', '📄', n(followUp.length, 'quote') + ' to follow up', 'Sent 7+ days ago with no answer', '']);
     if (drafts.length) rows.push(['#/invoices', 'inv:draft', '📝', n(drafts.length, 'draft invoice'), 'Finalize and send', '']);
-    const tc = G.taxChangeInfo();
-    if (tc) rows.push(['#/taxchange', '', '📣', tc.title, tc.sub, 'gold-t']);
     const ready = ['invoices', 'quotes'].reduce((t, c) => t + G.all(c).filter(x => x.numberPending && !x.num).length, 0);
     if (ready) rows.push(['#/account', '', '📶', n(ready, 'document') + ' ready to issue', 'They get their numbers from the server when there is signal', '']);
     const sy = G.phone().sync; if (sy && sy.on && sy.lastOk && Date.now() - sy.lastOk > 86400000) rows.push(['#/account', '', '🔄', 'Not synced for over a day', G.syncLine ? G.syncLine() : '', 'red-t']);
@@ -140,17 +140,20 @@
     render() {
       const unb = G.unbilled();
       if (!G.state.filter.inv) G.state.filter.inv = unb.length ? 'toinvoice' : 'unpaid';
+      if (G.state.filter.inv === 'awaiting') G.state.filter.inv = 'unpaid';   // (the waiting state is gone, owner 7 Dec)
       const f = G.state.filter.inv, q = (G.state.q.inv || '').toLowerCase();
       const all = G.all('invoices');
-      let list = all.filter(i => { const s = G.invStatus(i); return f === 'all' || (f === 'unpaid' ? G.isOpenInv(i) : f === 'awaiting' ? i.awaiting && G.isOpenInv(i) : s === f); });
-      if (q) list = list.filter(i => (G.docNo(i) + ' ' + G.customer(i.customerId).name).toLowerCase().includes(q));
+      let list = all.filter(i => { const s = G.invStatus(i); return f === 'all' || (f === 'unpaid' ? G.isOpenInv(i) : s === f); });
+      // Item 55 (7 Dec): a search looks through every invoice, whatever filter is on.
+      if (q) list = all.filter(i => (G.docNo(i) + ' ' + G.customer(i.customerId).name).toLowerCase().includes(q));
       list.sort(G.byNumDesc);
       const open = all.filter(G.isOpenInv);
       const aging = [0, 0, 0, 0, 0];
       open.forEach(i => { const d = G.daysOverdue(i), b = G.balanceOf(i); aging[d <= 0 ? 0 : d <= 30 ? 1 : d <= 60 ? 2 : d <= 90 ? 3 : 4] += b; });
       const unbTotal = unb.reduce((s, r) => s + r.total, 0), cnt = (t, k) => k ? `${t} (${k})` : t;
       let body;
-      if (f === 'toinvoice') {
+      if (q) body = `<p class="small muted pad-l">Searching all invoices for “${h(G.state.q.inv)}”.</p>` + (list.length ? G.invoiceRows(list) : G.empty('No invoice matches.'));
+      else if (f === 'toinvoice') {
         const uq = unb.filter(r => !q || G.customer(r.cid).name.toLowerCase().includes(q));
         body = uq.length ? `<p class="small muted pad-l">Completed work not billed yet. Tap <b>Invoice</b> for one customer, or bill everyone at once.</p>${G.unbilledRows(uq)}
           <button class="btn gold block" data-act="runBatch">Invoice all ${uq.length} customer${uq.length > 1 ? 's' : ''} · ${money(uq.reduce((s, r) => s + r.total, 0))}</button>`
@@ -161,7 +164,7 @@
           <div class="aging">${['Not due', '1–30', '31–60', '61–90', '90+'].map((l, i) => `<div class="${aging[i] ? 'tone t-' + G.agingTone(i) : ''}"><small>${l}</small><b>${G.moneyShort(aging[i])}</b></div>`).join('')}</div>
           <div class="head-row"><a class="small" href="#/owing">💰 Who owes me ›</a><a class="small" href="#/reports/invoices">📊 Invoice report (PDF) ›</a></div></div>
         <input class="search" data-search="inv" placeholder="Search # or customer…" value="${h(G.state.q.inv || '')}">
-        ${G.chips('inv', [['all', cnt('All', all.length)], ['toinvoice', `To invoice${unb.length ? ' (' + unb.length + ')' : ''}`], ['unpaid', cnt('Unpaid', open.length)], ['overdue', cnt('Overdue', open.filter(i => G.invStatus(i) === 'overdue').length)], ['awaiting', cnt('⏳ e-Transfer', open.filter(i => i.awaiting).length)], ['paid', 'Paid'], ['draft', cnt('Draft', all.filter(i => i.status === 'draft').length)], ['void', 'Void']], f)}
+        ${G.chips('inv', [['all', cnt('All', all.length)], ['toinvoice', `To invoice${unb.length ? ' (' + unb.length + ')' : ''}`], ['unpaid', cnt('Unpaid', open.length)], ['overdue', cnt('Overdue', open.filter(i => G.invStatus(i) === 'overdue').length)], ['paid', 'Paid'], ['draft', cnt('Draft', all.filter(i => i.status === 'draft').length)], ['void', 'Void']], f)}
         ${body}`;
     }
   };
@@ -179,21 +182,22 @@
       const where = [...new Set(jobs.map(j => G.addressOf(j.propertyId, j.customerId)).concat(inv.items.map(i => i.where)).filter(Boolean))];
       return `<div class="card">
         <div class="head-row"><div class="grow"><a href="#/customer/${c.id}"><b>${h(c.name)}</b></a>${where.length ? `<div class="small muted wrap">📍 ${h(where.join(' · '))}</div>` : ''}<div class="small muted">Issued ${h(G.fmtDateY(inv.issued))}${inv.due ? ' · due ' + h(G.fmtDateY(inv.due)) : ''} · ${h(G.termLabel(inv.payTerm || G.custTerm(inv.customerId)))}</div>
-          ${inv.status === 'open' ? `<div class="small muted">${inv.sentAt ? '✓ Sent ' + h(G.fmtDateY(inv.sentAt)) : 'Not sent yet'}</div>` : ''}</div>${G.invBadge(inv)}</div>
+          ${inv.numberPending && !inv.num ? `<div class="small mt" id="numLine"><b>Invoice number: given at the next sync</b></div>` : ''}
+          ${inv.status === 'open' ? `<div class="small muted" id="sentLine">${inv.revisedAt ? `<b>Revised ${h(G.fmtDateY(inv.revisedAt))}</b> · ` : ''}${inv.sentAt ? '✓ Sent ' + h(G.fmtDateY(inv.sentAt)) : 'Not sent yet'}</div>` : ''}</div>${G.invBadge(inv)}</div>
         ${credit > 0 && G.isOpenInv(inv) ? (() => { const use = G.r2(Math.min(credit, bal)), left = G.r2(bal - use), rest = G.r2(credit - use);
           return `<div class="credit-box"><div class="grow"><b>💳 ${money(credit)} credit available</b><div class="small">${left > 0 ? `Apply ${money(use)} → ${money(left)} left to pay` : `Apply ${money(use)} → invoice paid${rest > 0 ? ` · ${money(rest)} credit stays` : ''}`}</div></div>
             <button class="btn gold sm" data-act="useCredit" data-id="${id}">Apply ${money(use)}</button></div>`; })() : ''}
-        <div class="big ${s === 'overdue' ? 'red-t' : ''}">${s === 'paid' ? '✓ Paid ' + money(paid) : s === 'void' ? 'Void' : 'Balance ' + money(bal)}</div>
+        <div class="big ${s === 'overdue' ? 'red-t' : ''}">${s === 'paid' ? '✓ Paid ' + money(paid) : s === 'void' ? 'Void' : s === 'baddebt' ? 'Written off ' + money(bal) : 'Balance ' + money(bal)}</div>
         ${s === 'overdue' ? `<div class="small red-t">${G.nDays(G.daysOverdue(inv))} overdue</div>` : ''}
-        ${G.isOpenInv(inv) ? `<label class="checkline"><input type="checkbox" data-act-change="awaiting" data-id="${id}" ${inv.awaiting ? 'checked' : ''}> ⏳ Waiting for e-Transfer</label>
-        <div class="grid2">${G.fld('Promised to pay on', 'promised', inv.promised || '', 'date', `data-act-change="promised" data-id="${id}"`)}<div class="fld"><span>Reminders sent</span><div class="small" style="padding-top:12px">${(inv.reminders || []).length ? (inv.reminders.length + ' · last ' + h(G.fmtShort(inv.reminders[inv.reminders.length - 1]))) : 'None yet'}</div></div></div>` : ''}
+        ${G.isOpenInv(inv) ? `<div class="fld"><span>Reminders sent</span><div class="small">${(inv.reminders || []).length ? (inv.reminders.length + ' · last ' + h(G.fmtShort(inv.reminders[inv.reminders.length - 1]))) : 'None yet'}</div></div>` : ''}
         <div class="actions">
           ${inv.status === 'draft' ? `<button class="btn" data-act="invFinal" data-id="${id}">Finalize</button>` : ''}
           ${['unpaid', 'partial', 'overdue', 'draft'].includes(s) ? `<button class="btn gold" data-act="invPay" data-id="${id}">💵 Record payment</button>` : ''}
         </div>
         <div class="actions"><button class="btn alt" data-act="invPdf" data-id="${id}">📄 ${s === 'paid' ? 'Receipt' : 'PDF'} / share</button>
           ${G.isOpenInv(inv) && phone ? `<a class="btn alt" data-remind="${id}" href="${G.sms(phone, G.reminderText(inv))}">💬 Reminder text</a>` : ''}
-          <button class="btn alt" data-act="invMenu" data-id="${id}">More…</button></div></div>
+          <button class="btn alt" data-act="invMenu" data-id="${id}">More…</button></div>
+        ${G.isOpenInv(inv) && !phone ? `<p class="small muted">No phone number for ${h(c.name)} — <a href="#" data-act="editCustomer" data-id="${c.id}">add one</a> to text reminders.</p>` : ''}</div>
       ${G.docItems(inv, paid ? (() => { const cr = G.creditOn(inv), pd = G.r2(paid - cr);
         return `${cr ? `<div><span>Credit applied</span><span>−${money(cr)}</span></div>` : ''}${pd ? `<div><span>Paid</span><span>−${money(pd)}</span></div>` : ''}<div class="grand"><span>Balance</span><span>${money(bal)}</span></div>`; })() : '')}
       ${inv.notes ? `<div class="note">${h(inv.notes)}</div>` : ''}
@@ -202,12 +206,26 @@
         // Payment trail: which payments, and how much customer credit, covered this invoice.
         const fromCredit = G.isCreditPay;
         const cr = G.r2(pays.filter(fromCredit).reduce((s, p) => s + p.amount, 0)), pd = G.r2(paid + G.refundsOn(id) - cr);
-        return `<div class="small muted pad-l">Covered by: ${[pd ? 'payments ' + money(pd) : '', cr ? 'credit ' + money(cr) : ''].filter(Boolean).join(' + ')}${bal > 0 ? ' · still owing ' + money(bal) : ''}</div>
+        const rf = G.refundsOn(id);
+        return `<div class="small muted pad-l">Covered by: ${[pd ? 'payments ' + money(pd) + (rf ? ' − refund ' + money(rf) : '') : '', cr ? 'credit ' + money(cr) : ''].filter(Boolean).join(' + ')}${bal > 0 ? ' · still owing ' + money(bal) : ''}</div>
         ${G.all('refunds').filter(x => x.invoiceId === id).map(x => `<div class="small pad-l">↩ ${money(x.amount)} refunded ${h(G.fmtDateY(x.date))} · ${h(x.method)}${x.note ? ' · ' + h(x.note) : ''}</div>`).join('')}
         <div class="list">${pays.slice().sort((a, b) => a.date.localeCompare(b.date) || (a.createdAt || 0) - (b.createdAt || 0)).map(p => `<div class="row"><div class="avatar sm">${fromCredit(p) ? '💳' : '💵'}</div><div class="main"><b>${money(p.amount)} · ${fromCredit(p) ? 'from credit' : 'payment'}</b><small>${fromCredit(p) ? 'credit received ' : ''}${h(G.fmtDateY(p.date))}${fromCredit(p) && (p.appliedAt || (p.note === 'From credit' && p.createdAt)) ? ' · applied ' + h(G.fmtDateY(new Date(p.appliedAt || p.createdAt).toISOString().slice(0, 10))) : ''} · ${h(p.method)}${p.ref ? ' · ' + h(p.ref) : ''}${p.note && !fromCredit(p) ? ' · ' + h(p.note) : ''}</small></div><button class="btn red sm" data-act="delPay" data-id="${p.id}">✕</button></div>`).join('')}</div>`; })() : G.empty('No payments yet.')}
+      ${(inv.revisions || []).length ? `<div class="section-h"><h2>Earlier versions (${inv.revisions.length})</h2></div><div class="list" id="invHistory">${inv.revisions.slice().reverse().map(r => G.revisionRow(r)).join('')}</div>` : ''}
       ${jobs.length ? `<div class="section-h"><h2>Linked jobs</h2></div>${G.jobRows(jobs)}` : ''}
       ${visits.length ? `<div class="section-h"><h2>Visits billed (${visits.length})</h2></div>${G.visitRows(visits.sort((a, b) => a.date.localeCompare(b.date)), { date: true })}` : ''}`;
     }
+  };
+
+  // One earlier version of a revised invoice (its history): the copy as it was sent — figures, dates, terms, customer,
+  // message, disclaimer — and when it was revised. (An entry from before 8 Dec's fix has no terms, customer, message or
+  // disclaimer kept: those lines are left out.)
+  G.revisionRow = r => {
+    const t = G.calc(r.items, r.discount, r.discountPct, r.discMode, r.taxRate), lines = (r.items || []).filter(i => !(i.optional && !i.accepted));
+    const tax = r.noTax ? 'no ' + G.taxName() : t.tax ? `${G.taxName()} ${+r.taxRate}% ${money(t.tax)}` : '', disc = t.disc ? 'discount ' + money(t.disc) : '';
+    const who = r.customerId ? (G.get('customers', r.customerId) || {}).name || '' : '';
+    return `<div class="row rev-row"><div class="main"><b>${money(r.total != null ? r.total : t.total)} · as sent ${h(G.fmtDateY(r.sentAt))}</b><small>Revised ${h(G.fmtDateY(r.at))}${r.issued ? ' · issued ' + h(G.fmtDateY(r.issued)) : ''}${r.due ? ' · due ' + h(G.fmtDateY(r.due)) : ''}${r.payTerm ? ' · ' + h(G.termLabel(r.payTerm)) : ''}${who ? ' · to ' + h(who) : ''}</small>
+      <small>${lines.map(i => h(`${i.desc} ${+i.qty || 0} × ${money(+i.price || 0)}`)).join(' · ')}${disc ? ' · ' + disc : ''}${tax ? ' · ' + h(tax) : ''}</small>
+      ${r.notes ? `<small class="wrap">Message: ${h(r.notes)}</small>` : ''}${r.disclaimer ? `<small class="wrap">Disclaimer: ${h(r.disclaimer)}</small>` : ''}</div></div>`;
   };
 
   G.invoiceForm = function (inv, preset) {
@@ -215,10 +233,15 @@
     inv = inv || Object.assign({ items: [], discount: 0, issued: G.today(), jobIds: [] }, preset);
     if (isNew && inv.customerId && inv.discountPct == null) inv.discountPct = +(G.customer(inv.customerId).discountPct) || 0;
     const term = inv.payTerm || (inv.customerId ? G.custTerm(inv.customerId) : S.payTerm);
-    const s = G.openSheet(`<h2>${isNew ? 'New invoice' : 'Edit invoice ' + G.docNo(inv)}</h2><form>
+    // A sent invoice (the owner's decision of 8 Dec): saving a change makes a visible revision, said before anything is typed.
+    const sentNote = !isNew && inv.sentAt ? `<div class="note" id="sentNote">Sent ${h(G.fmtDateY(inv.sentAt))}. Saving a change makes a revised invoice: the same number, marked Revised with today's date; the figures as sent are kept in its history, and it shows Not sent yet until you send it again.</div>` : '';
+    // "No tax" unticked on an invoice that was sent: the rate it was stamped with, not today's.
+    const backRate = () => { const r = inv.id ? G.stampedRate(inv) : null; return r == null ? G.taxNow() : r; };
+    const s = G.openSheet(`<h2>${isNew ? 'New invoice' : 'Edit invoice ' + G.docNo(inv)}</h2>${sentNote}<form>
       ${G.customerField(inv.customerId, (isNew && inv.jobIds.length) || (!isNew && (G.paymentsFor(inv.id).length || G.refundsOn(inv.id) > 0)))}
       ${!isNew && (G.paymentsFor(inv.id).length || G.refundsOn(inv.id) > 0) ? '<p class="small muted">The customer can\'t be changed once money is recorded on this invoice.</p>' : ''}
-      ${(G._editDiscMode = inv.id ? (inv.discMode || '') : 'ntFirst', G._editTaxRate = inv.id && inv.taxRate != null ? inv.taxRate : undefined, '')}${G.itemsEditor(inv.items, inv.discount, inv.discountPct)}
+      ${(G._editDiscMode = inv.id ? (inv.discMode || '') : 'ntFirst', G._editTaxRate = inv.id && inv.taxRate != null && !inv.noTax ? inv.taxRate : inv.noTax ? backRate() : undefined, '')}${G.itemsEditor(inv.items, inv.discount, inv.discountPct)}
+      ${G.taxInUse() || +inv.taxRate > 0 || inv.noTax ? `<label class="checkline"><input type="checkbox" name="noTax" ${inv.noTax ? 'checked' : ''}> No ${h(G.taxName())} on this invoice</label>` : ''}
       <div class="grid2">${G.fld('Invoice date', 'issued', inv.issued, 'date')}${G.sel('Payment terms', 'payTerm', term, G.TERMS.map(t => [t[0], t[1]]))}</div>
       ${G.area('Message to the customer (optional)', 'notes', inv.notes)}
       ${G.area('Contract / disclaimer', 'disclaimer', inv.disclaimer || (inv.docSnap && inv.docSnap.terms) || S.terms)}
@@ -227,17 +250,26 @@
       ${G.formEnd(isNew ? 'Create invoice' : 'Save')}</form>`, (fd, form) => {
       const cid = fd.get('customerId') || inv.customerId;
       if (!cid) { G.warn('Choose a customer'); return false; }
+      const before = isNew ? null : JSON.parse(JSON.stringify(inv));   // to tell a revision of a sent invoice (G.reviseIfSent)
       const items = G.readItems(form); if (!items.length) { G.warn('Add at least one item'); return false; }
       if (G.itemsProblem(items)) { G.warn(G.itemsProblem(items)); return false; }
       const issued = fd.get('issued') || G.today(), pt = fd.get('payTerm');
-      const data = { customerId: cid, items, discount: +fd.get('discount') || 0, discountPct: +fd.get('discountPct') || 0, issued, payTerm: pt, due: G.addDays(issued, G.termDays(pt)), notes: fd.get('notes').trim() };
+      // The due date is worked out again only when the issue date or the terms were changed here (the owner's decision of
+      // 8 Dec): an invoice whose due date was set otherwise (one imported from the old app) keeps it on a plain Save.
+      const keepDue = !isNew && inv.due && issued === inv.issued && pt === term;
+      const data = { customerId: cid, items, discount: +fd.get('discount') || 0, discountPct: +fd.get('discountPct') || 0, issued, payTerm: pt, due: keepDue ? inv.due : G.addDays(issued, G.termDays(pt)), notes: fd.get('notes').trim() };
+      // Tax model (7 Dec): one invoice can carry no tax; ticking it back gives the switch's rate — or, on an invoice that was
+      // sent, the rate it was stamped with (8 Dec). Otherwise an issued invoice keeps the rate it was made with (a draft
+      // takes the rate when it is issued).
+      if (fd.get('noTax')) { data.noTax = true; data.taxRate = 0; } else if (inv.noTax) { data.taxRate = backRate(); delete inv.noTax; }
       if (isNew) {
         inv = G.createInvoice(Object.assign({}, inv, data, { status: fd.get('draft') ? 'draft' : 'open' }));
         const q = G.get('quotes', inv.quoteId); if (q) { q.status = 'converted'; q.invoiceId = inv.id; }
-      } else { const keepCust = G.paymentsFor(inv.id).length || G.refundsOn(inv.id) > 0 ? inv.customerId : null; Object.assign(inv, data); if (keepCust) inv.customerId = keepCust; G.settleOverpaid(inv); }
+      } else { const keepCust = G.paymentsFor(inv.id).length || G.refundsOn(inv.id) > 0 ? inv.customerId : null; Object.assign(inv, data); if (keepCust) inv.customerId = keepCust; G.relinkVisits(inv); G.settleOverpaid(inv); }
       const disc = (fd.get('disclaimer') || '').trim();
       if (fd.get('discAll') && G.can('settings')) { S.terms = disc; inv.disclaimer = ''; } else inv.disclaimer = disc && disc !== ((inv.docSnap && inv.docSnap.terms) || S.terms) ? disc : '';
-      G.save(); G.toast(isNew ? `Invoice ${G.docNo(inv)} created` : 'Invoice saved'); G.go('#/invoice/' + inv.id);
+      const revised = G.reviseIfSent(inv, before);
+      G.save(); G.toast(isNew ? `Invoice ${G.docNo(inv)} created` : revised ? `Invoice ${G.docNo(inv)} revised — not sent yet. Send it again.` : 'Invoice saved'); G.go('#/invoice/' + inv.id);
     });
     G.wireItems(s); G.wireCustomerField(s);
     const cs = s.querySelector('[name=customerId]');
@@ -250,36 +282,34 @@
     if (!data.items.length) { G.warn('Nothing to invoice for this customer'); return; }
     G.invoiceForm(null, data);
   });
-  G.act('invFinal', d => { const inv = G.get('invoices', d.id); inv.status = 'open'; G.issueNumber(inv, 'invoices'); G.linkDepositsFor(inv); if (G.db().settings.autoApplyCredit) G.applyCredit(inv); G.save(); G.render(); });
+  G.act('invFinal', d => { const inv = G.get('invoices', d.id); inv.status = 'open'; G.issueTax(inv); G.issueNumber(inv, 'invoices'); G.linkDepositsFor(inv); if (G.db().settings.autoApplyCredit) G.applyCredit(inv); G.save(); G.render(); });
   // Viewing an invoice PDF changes nothing; tapping Share in the viewer marks it sent (first time).
   G.act('invPdf', async d => {
     const inv = G.get('invoices', d.id);
     if (inv.numberPending && !inv.num && G.syncOn && G.syncOn()) await G.syncNow().catch(() => {});   // with sync, the number comes from the server
     if (inv.numberPending && !inv.num) { G.warn('No signal: this invoice gets its number from the server on the next sync. Share it then.'); G.render(); return; }
     G.onPdfShare(kind => {
-      if (kind === 'share' && inv.status === 'open' && !inv.sentAt) { inv.sentAt = G.today(); G.freezeDoc(inv); G.save(); G.render(); }
+      if (kind === 'share' && inv.status === 'open' && !inv.sentAt) { inv.sentAt = G.today(); G.freezeDoc(inv); G.stampSent(inv); G.save(); G.render(); }   // the figures stamped (8 Dec)
     });
     G.pdfInvoice(inv);
   });
-  G.act('invSent', d => { const inv = G.get('invoices', d.id); inv.sentAt = inv.sentAt ? '' : G.today(); if (inv.sentAt) G.freezeDoc(inv); G.save(); G.closeSheet(); G.render(); G.toast(inv.sentAt ? 'Marked as sent' : 'Marked as not sent'); });
+  // Mark as sent stamps the figures; Mark as not sent releases them (the owner's decision of 8 Dec) — no revision either way.
+  G.act('invSent', d => { const inv = G.get('invoices', d.id); inv.sentAt = inv.sentAt ? '' : G.today(); if (inv.sentAt) { G.freezeDoc(inv); G.stampSent(inv); } else G.unstampSent(inv); G.save(); G.closeSheet(); G.render(); G.toast(inv.sentAt ? 'Marked as sent' : 'Marked as not sent'); });
   // Applying credit is always the owner's tap, with Undo.
   G.act('useCredit', d => { const inv = G.get('invoices', d.id), use = G.r2(Math.min(G.customerCredit(inv.customerId), G.balanceOf(inv)));
     G.undoable(`${money(use)} credit applied to ${G.docNo(inv)}`, () => G.applyCredit(inv)); });
   G.actChange = G.actChange || {};
-  G.actChange.promised = el => { const inv = G.get('invoices', el.dataset.id); inv.promised = el.value; G.save(); G.toast(el.value ? 'Promise noted: ' + G.fmtShort(el.value) : 'Cleared'); };
   document.addEventListener('click', e => { const a = e.target.closest('[data-remind]'); if (a) { const inv = G.get('invoices', a.dataset.remind); if (inv) G.logReminder(inv); } }, true);
-  G.actChange.awaiting = el => { const inv = G.get('invoices', el.dataset.id); inv.awaiting = el.checked; G.save(); G.toast(el.checked ? 'Marked as waiting for e-Transfer' : 'Cleared'); };
   G.act('invPay', d => {
     const inv = G.get('invoices', d.id), bal = G.balanceOf(inv);
     G.openSheet(`<h2>Record payment — ${G.docNo(inv)}</h2><form>
       ${G.fld('Amount *', 'amount', bal.toFixed(2), 'number', 'step="0.01" min="0.01" required inputmode="decimal"')}
-      ${G.methodChips(inv.awaiting ? 'e-Transfer' : 'e-Transfer')}
+      ${G.methodChips()}
       ${G.fld('Date', 'date', G.today(), 'date')}
       ${G.fld('Reference (e-Transfer ref, cheque #)', 'ref', '')}
       <p class="small muted">Paying more than the balance keeps the extra as credit for the next invoice.</p>
       ${G.formEnd('Save payment')}</form>`, fd => {
       const extra = G.payInvoice(inv, +fd.get('amount'), fd.get('date') || G.today(), fd.get('method'), fd.get('ref').trim());
-      if (G.invStatus(inv) === 'paid') inv.awaiting = false;
       G.save(); G.render();
       const rv = G.invStatus(inv) === 'paid' && G.reviewSms(inv.customerId);
       G.toast(G.invStatus(inv) === 'paid' ? `Paid in full ✓${extra ? ' · ' + money(extra) + ' credit' : ''}` : 'Payment recorded', rv ? '⭐ Ask for review' : '', () => { location.href = rv; });
@@ -321,7 +351,7 @@
       <button class="btn alt block" data-act="close">Close</button>`);
     G.$('#imEdit').onclick = () => G.invoiceForm(inv);
     G.$('#imView').onclick = () => {
-      const D = G.docSettings(inv), L = { showQty: 'Show quantities', showUnitPrice: 'Show unit prices', showLineTotal: 'Show line totals', lateStamp: 'Late stamp when past due', accountBalance: 'Show account balance' };
+      const D = G.docSettings(inv), L = { showQty: 'Show quantities', showUnitPrice: 'Show unit prices', showLineTotal: 'Show line totals', lateStamp: 'Late stamp when overdue', accountBalance: 'Show account balance' };
       G.openSheet(`<h2>Client view · ${G.docNo(inv)}</h2><form><p class="small muted">Only for this invoice. The defaults are in More → Invoice look.</p>
         ${G.CLIENT_VIEW_KEYS.map(k => `<label class="checkline"><input type="checkbox" name="${k}" ${D[k] ? 'checked' : ''}> ${L[k]}</label>`).join('')}${G.formEnd('Save')}</form>`, fd => {
         inv.clientView = Object.fromEntries(G.CLIENT_VIEW_KEYS.map(k => [k, !!fd.get(k)])); G.save(); G.render();

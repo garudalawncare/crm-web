@@ -14,10 +14,16 @@
   const ROLE_HELP = { admin: 'Everything except the team and Remove for good · two-factor', office: 'Customers, schedule, quotes, invoices, payments, expenses, reports, timesheets — not the business settings, the team, Deleted items or the importer · two-factor',
     crew: 'Their own visits (coming in a later build) · password only',
     intake: 'Lands enquiries as leads (website form, messages, missed calls); sees nothing · its own login, password only' };
+  // Team changes need a fresh code (security package, 021): asked first, and once more if the server still says so.
+  const NO_CODE = { ok: false, error: 'Nothing changed: changing the team needs the code from your authenticator app.' };
   const call = async (fn, body) => {
     if (!G.syncOn()) return { ok: false, error: 'Sign in and start sync first (More → Account & sync).' };
     if (G.refreshSignIn) await G.refreshSignIn();
-    return cli().rpc(P().auth, fn, Object.assign({ business: P().sync.business }, body || {}));
+    if (!(await G.freshCode('Changing the team'))) return NO_CODE;
+    const send = () => cli().rpc(P().auth, fn, Object.assign({ business: P().sync.business }, body || {}));
+    const r = await send();
+    if (r.ok || !/fresh code needed/i.test((r.raw && r.raw.message) || '')) return r;
+    return (await G.freshCode('Changing the team', true)) ? send() : NO_CODE;
   };
   const once = fn => async (...a) => { if (busy) return; busy = true; try { return await fn(...a); } finally { busy = false; } };
 
@@ -40,7 +46,8 @@
     const N = G.native();
     try { if (N && N.Share) { await N.Share.share({ title: 'Invite', text, dialogTitle: 'Send the invite' }); return; } } catch (e) { /* next */ }
     try { if (navigator.share) { await navigator.share({ text }); return; } } catch (e) { /* next */ }
-    try { await navigator.clipboard.writeText(text); G.toast('Invite copied'); } catch (e) { G.warn('Could not share or copy. The invite code is in the box.'); }
+    const b = G.fbLast();
+    try { await navigator.clipboard.writeText(text); if (b) G.fb(b, 'words', 'Copied ✓'); } catch (e) { if (b) G.fb(b, 'fail', 'Could not copy', { why: 'The invite code is in the box above.' }); else G.warn('Could not share or copy. The invite code is in the box.'); }
   }
 
   // ---- Team ----
@@ -70,8 +77,9 @@
       if (G.syncOn() && !V.team._loading) { V.team._loading = true; V.team._triedAt = Date.now(); G.teamRefresh().then(ok => { V.team._loading = false; if (ok && location.hash.startsWith('#/team')) G.render(); }).catch(() => { V.team._loading = false; }); } }
   };
   const done = async (r, msg) => { if (!r.ok) { G.warn(r.error); return false; } await G.teamRefresh(); if (msg) G.toast(msg); G.render(); return true; };
-  G.act('tmInvite', () => {
-    if (!G.can('team')) return;
+  // The team's changes are in the locked space (security package): unlocked first, then the server's fresh code (021).
+  G.act('tmInvite', async () => {
+    if (!G.can('team') || !(await G.unlockSpace('Changing the team'))) return;
     G.openSheet(`<h2>Invite someone</h2><form>${G.fld('Their name', 'name', '', 'text', 'required maxlength="60" autocomplete="off"')}
       ${G.sel('Role', 'role', 'office', [['admin', 'Admin'], ['office', 'Office'], ['crew', 'Crew'], ['intake', 'Lead feed']])}
       <p class="small muted">Admin: everything except the team and Remove for good. Office: customers, schedule, quotes, invoices, payments, expenses, reports, timesheets. Crew: their own visits (a later build). Lead feed: a login for whatever lands your enquiries as leads — it sees nothing, and stays a lead feed. Admin and office set up two-factor.</p>
@@ -91,8 +99,8 @@
       G.render(); return false;
     }));
   });
-  G.act('tmEdit', d => {
-    const m = ((P().team || {}).members || []).find(x => x.user_id === d.id); if (!m || !G.can('team')) return;
+  G.act('tmEdit', async d => {
+    const m = ((P().team || {}).members || []).find(x => x.user_id === d.id); if (!m || !G.can('team') || !(await G.unlockSpace('Changing the team'))) return;
     const owner = m.role === 'owner';
     G.openSheet(`<h2>${h(m.name || 'Team member')}</h2><form>${G.fld('Name', 'name', m.name || '', 'text', 'maxlength="60" autocomplete="off"')}
       ${owner ? '<p class="small muted">The owner’s role does not change.</p>' : m.role === 'intake' ? '<p class="small muted">A lead feed stays a lead feed (remove it and invite again to change).</p>' : G.sel('Role', 'role', m.role, [['admin', 'Admin'], ['office', 'Office'], ['crew', 'Crew']])}
@@ -100,6 +108,15 @@
       ${owner || m.me ? '' : `<button type="button" class="btn red block mt" id="tmRemove">Remove ${h(m.name || 'this person')} from the team</button><p class="small muted">From their next request they reach nothing; their phone erases the business’s data the next time it connects.</p>`}`,
     once(async fd => {
       const name = String(fd.get('name') || '').trim(), role = owner || m.role === 'intake' ? null : fd.get('role');
+      // Item 57 (7 Dec): moving someone down (admin → office → crew) asks first; they lose what the new role does not open.
+      const RANK = { crew: 1, office: 2, admin: 3, owner: 4 };
+      if (role && role !== m.role && (RANK[role] || 0) < (RANK[m.role] || 0)
+        && !(await G.confirm(`Change ${m.name || 'this person'} from ${G.ROLE_NAME[m.role] || m.role} to ${G.ROLE_NAME[role] || role}? From their next request they lose what ${G.ROLE_NAME[role] || role} does not open.`, 'Change role'))) return false;
+      // Item 57 leftover (owner, 8 Dec): moving someone up asks first too, with one line on what the new role opens.
+      const OPENS = { 'crew>office': 'Office will see money and customers.', 'crew>admin': 'Admin will see money and customers, and can change the business settings, import and open Deleted items.',
+        'office>admin': 'Admin can also change the business settings, import and open Deleted items.' };
+      if (role && role !== m.role && (RANK[role] || 0) > (RANK[m.role] || 0)
+        && !(await G.confirm(`Change ${m.name || 'this person'} from ${G.ROLE_NAME[m.role] || m.role} to ${G.ROLE_NAME[role] || role}? ${OPENS[m.role + '>' + role] || ''}`.trim(), 'Change role'))) return false;
       return done(await call('set_member', { member: m.user_id, role: role && role !== m.role ? role : null, name: name !== (m.name || '') ? name : null }), 'Saved');
     }));
     const rm = document.getElementById('tmRemove');
@@ -108,7 +125,7 @@
       if (await done(await call('remove_member', { member: m.user_id }), `${m.name || 'They'} removed`)) G.closeSheet();
     });
   });
-  G.act('tmCancel', once(async d => { if (!G.can('team') || !(await G.confirm('Cancel this invite? The code stops working.', 'Cancel invite', false))) return; await done(await call('cancel_invite', { invite: d.id }), 'Invite cancelled'); }));
+  G.act('tmCancel', once(async d => { if (!G.can('team') || !(await G.unlockSpace('Changing the team')) || !(await G.confirm('Cancel this invite? The code stops working.', 'Cancel invite', false))) return; await done(await call('cancel_invite', { invite: d.id }), 'Invite cancelled'); }));
 
   // ---- Join a team ----
   V.join = {

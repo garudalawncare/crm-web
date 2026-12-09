@@ -28,6 +28,7 @@
   G.webState = () => {
     const a = P().auth;
     if (!P().server) return 'connect';
+    if (G.webAsking && !(a && a.access)) return 'asking';   // a new tab: an open one is handing over its sign-in
     if (!a || !a.access || a.expired) return 'signin';
     if (a.pending) return 'code';
     if (!a.memberships) return 'signin';
@@ -43,7 +44,9 @@
     entering = (async () => {
       const r = await G.syncStart();
       if (!r || !r.ok) enterError = (r && r.error) || 'The books could not be downloaded.';
-      else if (G.webState() === 'ready') { const to = wanted && !/^#\/?websignin/.test(wanted) ? wanted : '#/'; wanted = ''; history.replaceState(null, '', to); }
+      else if (G.webState() === 'ready') { const to = wanted && !/^#\/?websignin/.test(wanted) ? wanted : '#/'; wanted = '';
+        // only off the sign-in screen: a page the person already opened in the meantime stays (7 Dec)
+        if (!location.hash || /^#\/?websignin/.test(location.hash)) history.replaceState(null, '', to); }
     })().finally(() => { entering = null; G.render(false); });
     return entering;
   }
@@ -51,13 +54,15 @@
     title: 'Garuda CRM', tab: '',
     render() {
       const st = G.webState(), a = P().auth || {};
-      const note = '<p class="small muted">Nothing about your business is kept on this computer. Closing the browser signs you out.</p>';
+      const note = '<p class="small muted">Nothing about your business is kept on this computer. Closing the browser signs you out — unless you trust this browser: then only your sign-in is kept, for 90 days.</p>';
       if (st === 'connect') return `<div class="card web-gate"><h3>Connect this browser to your business's server</h3>
           <p class="small muted">Once in this browser. From your server's dashboard: the project address and its publishable key (Project Settings → API). The publishable key is meant for apps; never use the secret one.</p>
           <form id="acServer">${G.fld('Server address', 'url', '', 'url', 'placeholder="https://….example" required autocomplete="off"')}${G.fld('Publishable key', 'key', '', 'text', 'required autocomplete="off" autocapitalize="off" spellcheck="false"')}
           <button class="btn block">Save</button></form></div>`;
+      if (st === 'asking') return '<div class="card web-gate"><h3>Opening…</h3></div>';
       if (st === 'signin') return `<div class="card web-gate"><h3>Sign in</h3><p class="small muted">Server: ${h(P().server.url.replace(/^https?:\/\//, ''))}</p>
           <form id="acSignIn">${G.fld('Email', 'email', a.email || '', 'email', 'required autocomplete="username"')}${G.fld('Password', 'password', '', 'password', 'required autocomplete="current-password"')}
+          <label class="checkline"><input type="checkbox" name="trust" id="webTrust"> Trust this browser: stay signed in here for 90 days, no code (your own computer only)</label>
           <button class="btn block">Sign in</button></form>${a.expired ? '<p class="small red-t">The server ended the sign-in. Sign in again.</p>' : ''}${note}
           <button class="btn alt block mt" data-act="acForget">Change server</button></div>`;
       if (st === 'code') return `<div class="web-gate">${V.account.render()}</div>`;
@@ -69,9 +74,24 @@
           ${enterError ? `<p class="small red-t">${h(enterError)}</p><button class="btn block" data-act="webRetry">Try again</button><button class="btn alt block mt" data-act="webSignOut">Sign out</button>` : '<p class="small muted">Downloading what your role sees from the server.</p>'}</div>`;
       return '';
     },
-    after(root) { V.account.after(root); if (G.webState() === 'loading' && !enterError && !entering) enter(); }
+    after(root) { V.account.after(root); if (G.webState() === 'loading' && !enterError && !entering) enter();
+      const tr = root.querySelector('#webTrust');   // remembered for this tab until the sign-in (with its code) is complete
+      if (tr) { try { tr.checked = !!sessionStorage.getItem('garudaWeb.wantTrust'); } catch (e) { /* fine */ }
+        tr.onchange = () => { try { if (tr.checked) sessionStorage.setItem('garudaWeb.wantTrust', '1'); else sessionStorage.removeItem('garudaWeb.wantTrust'); } catch (e) { /* fine */ } }; } }
   };
   G.act('webRetry', () => { enterError = ''; G.render(); });
+  // One sign-in per browser (security package, 7 Dec): a sign-in another tab of this browser made or refreshed comes here
+  // too; a sign-out there signs this tab out as well, after sending what waits here.
+  if (G.webOnAuth) {
+    // (a tab still loading takes it once its books are open: before that the app reads it from this tab's session storage)
+    const takeAuth = a => { if (!G.db()) { setTimeout(() => takeAuth(a), 100); return; }
+      if (P().auth && P().auth.access === a.access) { G.render(); return; }
+      const mine = P().auth || {}; P().auth = Object.assign({}, a, mine.memberships && !a.memberships ? { memberships: mine.memberships } : {}); G.save(); G.render(); };
+    G.webOnAuth(takeAuth);
+    G.webOnAskDone(() => G.render());
+    G.webOnSignOut(async () => { if (G.syncOn() && G.syncWaiting()) await G.syncNow().catch(() => {});
+      G.webForget(true); signingOut = true; location.replace(location.pathname); });
+  }
 
   // A poll redraws the open screen when it ends (sync.js). While someone is typing in the page, or a field on it holds a
   // change not saved yet (search boxes aside), that redraw waits, so nothing typed is ever wiped; it happens once the page
@@ -86,7 +106,13 @@
     return [...v.querySelectorAll('input, textarea, select')].some(el => plain(el) && (el.tagName === 'SELECT' ? (el.multiple ? [...el.options].some(o => o.selected !== o.defaultSelected) : el.selectedIndex !== Math.max(0, [...el.options].findIndex(o => o.defaultSelected)))
       : el.type === 'checkbox' || el.type === 'radio' ? el.checked !== el.defaultChecked : el.type === 'file' ? false : el.value !== el.defaultValue)); };
   const busy = () => typing() || edited();
-  const release = () => setTimeout(() => { if (heldBack && !busy()) G.render(); }, 0);
+  // Item 40 (7 Dec): leaving a field by pressing a button used to run the held redraw between the press and the click,
+  // so the page changed under the finger and the first tap was lost. While a press is down the redraw waits for the click.
+  let pressing = false, afterPress = false;
+  const release = () => { if (pressing) { afterPress = true; return; } setTimeout(() => { if (heldBack && !busy()) G.render(); }, 0); };
+  document.addEventListener('pointerdown', () => { pressing = true; }, true);
+  const pressOver = () => { if (!pressing) return; pressing = false; if (afterPress) { afterPress = false; setTimeout(release, 0); } };
+  ['pointerup', 'pointercancel'].forEach(t => document.addEventListener(t, () => setTimeout(pressOver, 0), true));
   document.addEventListener('focusout', release); document.addEventListener('input', release);
   let userTick = false;   // a redraw in the same moment as the person's own click, choice or key is theirs: never held back
   ['click', 'change', 'input', 'submit', 'keydown'].forEach(t => document.addEventListener(t, () => { userTick = true; setTimeout(() => { userTick = false; }, 0); }, true));
@@ -123,7 +149,7 @@
     ['#/expenses', '💸', 'Expenses', ['expenses']],
     ['#/reports', '📊', 'Reports', ['reports']],
     ['#/team', '🧑‍🤝‍🧑', 'Team', ['team', 'teamdeletes', 'held'], () => G.syncOn() && ['owner', 'admin'].includes(G.role())],   // stage W6
-    ['#/settings', '⚙️', 'Settings', ['settings', 'docset', 'leadset', 'fields', 'taxchange', 'reminders'], () => G.can('settings')],
+    ['#/settings', '⚙️', 'Settings', ['settings', 'docset', 'leadset', 'fields', 'reminders'], () => G.can('settings')],
     ['#/more', '☰', 'More', []]
   ];
   const shown = () => NAV.filter(x => !x[4] || x[4]());   // Team and Settings for the roles that use them

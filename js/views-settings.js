@@ -8,6 +8,8 @@
     title: 'More', tab: 'more',
     render() {
       const S = G.db().settings;
+      // Item 60 (7 Dec): on the web, a screen that works only in the phone app says so before it is opened.
+      const phoneOnly = sub => G.WEB ? 'Phone only — in the app on your phone' : sub;
       // Build 8: what this person's role does not use is not listed (the server refuses it anyway); a hidden screen opened
       // by its address says so (app.js, G.LOCK).
       const sec = (title, items) => { items = items.filter(x => x && (!G.LOCK[x[0].slice(2)] || G.can(G.LOCK[x[0].slice(2)]))); return !items.length ? '' : `<div class="section-h"><h2>${title}</h2></div><div class="list">${items.map(([href, i, t, s]) => `<a class="row" href="${href}"><div class="avatar sm">${i}</div><div class="main"><b>${t}</b>${s ? `<small>${h(s)}</small>` : ''}</div><span class="muted">›</span></a>`).join('')}</div>`; };
@@ -19,28 +21,29 @@
         ['#/reports', '📊', 'Reports', 'Invoices paid / unpaid, payments, expenses, profit & ' + G.taxName() + ' — view, PDF or CSV']
       ]) + sec('Work', [
         ['#/jobs', '🔧', 'Jobs', `${G.all('jobs').filter(j => j.status === 'active').length} active · ${G.all('jobs').filter(j => j.status === 'active' && j.rule && j.rule.freq !== 'none').length} recurring`],
-        ['#/quotes', '📄', 'Quotes', `${G.all('quotes').filter(q => ['draft', 'sent'].includes(G.quoteStatus(q))).length} open`]
+        ['#/quotes', '📄', 'Quotes', `${G.all('quotes').filter(q => ['draft', 'sent'].includes(G.quoteStatus(q))).length} open`],
+        G.views.board ? ['#/board', '🧭', 'Live board', 'Where the day\'s work stands, person by person'] : null   // item 65 (7 Dec): reachable at phone width too
       ]) + sec('Money', [
         ['#/payments', '💵', 'Payments received', ''],
         ['#/expenses', '💸', 'Expenses & receipts', ''],
         ['#/timesheets', '⏱', 'Timesheets', 'Hours worked per job']
       ]) + sec('Setup', [
-        ['#/services', '🏷', 'Services & price list', `${G.all('services').length} items`],
+        ['#/services', '🏷', 'Services & price list', `${G.nOf(G.all('services').length, 'item', 'items')}`],
         ['#/prices', '🏡', 'Price per cut (properties)', 'Update prices for the season'],
         ['#/settings', '⚙️', 'Business settings', 'Logo, tax, terms, invoice numbers, messages'],
         ['#/docset', '🧾', 'Invoice look (PDF)', 'Header, colours, columns, stamps, payment stub'],
         ['#/reminders', '🔔', 'Reminders', S.notifyMorning ? 'Morning job list at ' + G.fmtTime(S.notifyTime) : 'Off'],
         ['#/leadset', '📥', 'Leads settings', 'Sources, lost reasons, pictures, reply time'],
         ['#/fields', '🧩', 'Custom fields', `${(S.customFields || []).length} field${(S.customFields || []).length === 1 ? '' : 's'}`],
-        ['#/import', '📥', 'Import from your old app', 'Customers, old invoices and what was owed at the cutover'],
-        ['#/addresses', '📍', 'Address list (offline)', 'Every house number and postal code for address suggestions'],
+        ['#/import', '📥', 'Import from your old app', phoneOnly('Customers, old invoices and what was owed at the cutover')],
+        ['#/addresses', '📍', 'Address list (offline)', phoneOnly('Every house number and postal code for address suggestions')],
         ['#/mapscheck', '🗺', 'Maps check', 'Test the Google key here, and what the page refused'],
-        ['#/past', '📦', 'Past seasons', (() => { const n = G.all('pastInvoices').length; return n ? n + ' old invoices loaded' : 'Load last season to compare'; })()],
+        ['#/past', '📦', 'Past seasons', phoneOnly((() => { const n = G.all('pastInvoices').length; return n ? G.nOf(n, 'old invoice', 'old invoices') + ' loaded' : 'Load last season to compare'; })())],
         ['#/duplicates', '🧬', 'Find & merge duplicate customers', ''],
         ['#/deleted', '🗑', 'Deleted items', (() => { const n = G.all('deleted').length; return n ? n + ' in the log · put back what was deleted' : 'Nothing deleted yet'; })()],
         ['#/backup', '💾', 'Backup & restore', S.lastAutoBackup ? 'Last auto backup ' + G.fmtShort(S.lastAutoBackup) : 'Protect your data'],
         ['#/display', '👁', 'Display & text size', 'Choose what each screen shows'],
-        ['#/security', '🔒', 'App lock (PIN)', S.pinHash ? 'On' : 'Off'],
+        ['#/security', '🔒', 'App lock (PIN)', phoneOnly(S.pinHash ? 'On' : 'Off')],
         G.syncOn && G.syncOn() && ['owner', 'admin'].includes(G.role()) ? ['#/team', '🧑‍🤝‍🧑', 'Team', (() => { const t = G.phone().team; return t && t.members ? t.members.length + ' people' + ((t.invites || []).length ? ' · ' + t.invites.length + ' invite' + (t.invites.length > 1 ? 's' : '') + ' open' : '') : 'Who is in the team, invites'; })()] : null,
         G.heldCount && ['owner', 'admin'].includes(G.role()) && G.syncOn && G.syncOn() ? ['#/held', '📥', 'Held from the crew', (() => { const n = G.heldCount(); return n ? n + ' waiting for you to accept or discard' : 'Nothing waiting'; })()] : null,
         G.teamDeletesNew && G.isOwner() && G.syncOn && G.syncOn() ? ['#/teamdeletes', '🔎', 'Deleted by the team', (() => { const n = G.teamDeletesNew(); return n ? n + ' new since you last looked' : 'Nothing new'; })()] : null,
@@ -54,7 +57,7 @@
   const GROUPS = [
     ['Today screen', ['todayStrip', 'todayNums', 'todayNext', 'todayTodo', 'todayJobs', 'todayBilling', 'todayOwing', 'todayTomorrow', 'todayMonth']],
     ['Job rows (Today, Schedule, Route)', ['rowAddress', 'rowJob', 'rowTime', 'rowTags']],
-    ['Customer page', ['custStats', 'custUpcoming', 'custUnpaid', 'custDetails']],
+    ['Customer page', ['custUpcoming', 'custDetails']],
     ['Route', ['routeMap']]
   ];
   V.display = {
@@ -98,10 +101,11 @@
           <div class="fld"><span>Logo size</span>${seg('logoSize', [['s', 'Small'], ['m', 'Medium'], ['l', 'Large']])}</div>
           <p class="small muted">${S.hasLogo ? 'Logo added (Business settings).' : 'No logo — the company name is used. Add one in Business settings if you want.'}</p>
           ${tick('showPhone', 'Show phone')}${tick('showEmail', 'Show email')}${tick('showWebsite', 'Show website')}</div>
-        <div class="card"><h3>Line items</h3>${tick('showQty', 'Show quantities')}${tick('showUnitPrice', 'Show unit prices')}${tick('showLineTotal', 'Show line totals')}
+        <div class="card"><h3>Line items</h3>${tick('showQty', 'Show quantities')}${tick('showUnitPrice', 'Show unit prices')}${tick('showLineTotal', 'Show line totals')}${tick('alwaysSubtotal', 'Always show Subtotal')}
+          <p class="small muted">Off: the Subtotal shows only when a tax, discount, deposit or refund line makes it differ from the Total.</p>
           <p class="small muted">Can be changed for one invoice too: invoice → More… → Client view.</p></div>
         <div class="card"><h3>Extras</h3>${tick('showPaidDate', 'Show the paid date on paid invoices')}${tick('accountBalance', 'Show the account balance (all invoices) under the invoice balance')}
-          ${tick('lateStamp', '"PAST DUE" stamp on overdue invoices')}${tick('paymentStub', 'Return payment stub (#8 envelope) on unpaid invoices')}
+          ${tick('lateStamp', 'Late stamp when overdue')}${tick('paymentStub', 'Return payment stub (#8 envelope) on unpaid invoices')}
           <div class="fld"><span>Footer text size</span>${seg('footerSize', [[7, 'Small'], [8, 'Normal'], [9.5, 'Large']])}</div></div>
         <button class="btn block" data-act="docPreview">📄 Preview with your latest invoice</button>`;
     }
@@ -156,22 +160,29 @@
     title: 'Settings', tab: 'more',
     render() {
       const S = G.db().settings;
-      return `<form id="setForm">
+      return `<form id="setForm" data-keep>
         <div class="card"><h3>Business</h3>
         <div class="logo-row"><img id="logoImg" alt="" ${S.hasLogo ? 'data-photo="logo"' : 'src="icons/icon-192.png"'}><div><button type="button" class="btn alt" id="logoBtn">${S.hasLogo ? 'Change logo' : 'Upload logo'}</button>${S.hasLogo ? '<button type="button" class="btn alt" id="logoDel">Use default</button>' : ''}<div class="small muted">Shown on invoices and quotes</div></div></div>
         ${G.fld('Business name', 'bizName', S.bizName)}${G.fld('Your name', 'owner', S.owner)}
         <div class="grid2">${G.fld('Phone', 'phone', S.phone, 'tel')}${G.fld('Email', 'email', S.email, 'email')}</div>
         ${G.fld('Address', 'address', S.address)}${G.fld('Website', 'website', S.website)}</div>
-        ${G.taxChangeCard()}<div class="card"><h3>Tax</h3>
-        <p class="small muted">Not registered? Keep the rate at 0 — nothing is charged and no tax line shows. When you register, enter the rate and the day you start charging it: invoices dated before that day have no tax, invoices from that day on do. Jobs always use the current rate. Invoices already made never change; quotes keep theirs until you update them on the Tax change list.</p>
-        <div class="grid2">${G.fld('Tax name (e.g. HST, GST)', 'taxLabel', S.taxLabel || '')}${G.fld('Rate % (0 = not charging)', 'taxRate', S.taxRate, 'number', 'step="0.001" min="0"')}</div>
-        ${G.fld('Charge from', 'taxFrom', S.taxFrom && S.taxFrom > G.today() ? S.taxFrom : G.today(), 'date')}
-        ${S.taxFrom && S.taxFrom > G.today() && +S.taxBefore !== +S.taxRate ? `<p class="small"><b>${h(G.taxName())} ${+S.taxRate}% starts ${h(G.fmtDateY(S.taxFrom))}.</b> Until then ${+S.taxBefore}%.</p>` : ''}
-        ${G.fld('HST / business number (shown on invoices)', 'taxNo', S.taxNo)}</div>
+        ${G.spaceOpen() ? `<div class="card"><h3>Tax</h3>
+        <label class="checkline"><input type="checkbox" name="taxOn" ${!S.taxOff && +S.taxRate > 0 ? 'checked' : ''}> Charge tax</label>
+        <p class="small muted">Off: no invoice or quote gets tax. On: every invoice and quote made from now on carries the rate below; one invoice can still be set to no tax on its own. Invoices already issued never change; a draft takes the rate when it is issued.</p>
+        <div class="grid2">${G.fld('Tax name (e.g. HST, GST)', 'taxLabel', S.taxLabel || '')}${G.fld('Rate %', 'taxRate', +S.taxRate || '', 'number', 'step="0.001" min="0"')}</div>
+        ${G.fld('HST / business number (shown on invoices)', 'taxNo', S.taxNo)}</div>`
+        : `<div class="card" id="taxLocked"><h3>Tax 🔒</h3><p class="small">${!S.taxOff && +S.taxRate > 0 ? `Charging ${h(S.taxLabel || 'tax')} at ${h(+S.taxRate)}%` : 'Not charging tax'}${S.taxNo ? ' · number ' + h(S.taxNo) : ''}</p>
+          <button type="button" class="btn alt" data-act="spaceUnlock" data-what="Changing the tax">🔓 Unlock to change</button></div>`}
+        <div class="card"><h3>Payment methods you take</h3>
+        <p class="small muted">Only these are offered when you record a payment. Payments already recorded keep their method.</p>
+        <div class="chips wrap">${G.PAY_METHODS.map(m => `<label class="chip-radio"><input type="checkbox" name="payMethod" value="${h(m)}" ${G.payMethods().includes(m) ? 'checked' : ''}><span>${h(m)}</span></label>`).join('')}</div></div>
         <div class="card"><h3>Maps</h3>
         <label class="checkline"><input type="checkbox" name="googleUse" ${S.googleOff ? '' : 'checked'}> Use Google Maps</label>
         <p class="small muted">Off: nothing is asked of Google on any phone or on the web — no map, no address suggestions, no drive times; Optimize orders stops by straight-line distance. The key below stays saved for when you turn it back on.</p>
-        ${G.fld('Google Maps key', 'googleKey', S.googleKey || '', 'text', 'autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste the key from your Google Cloud project"')}
+        ${(S.googleKey || !G.spaceOpen()) && !(G.state.keyEdit && G.spaceOpen())
+          ? `<div class="fld"><span>Google Maps key${G.spaceOpen() ? '' : ' 🔒'}</span><div class="key-row"><b class="key-mask">${S.googleKey ? '•••• ' + h(String(S.googleKey).trim().slice(-4)) : 'No key saved'}</b><button type="button" class="btn alt sm" data-act="keyChange">${S.googleKey ? 'Change key' : 'Add key'}</button></div></div>`
+          : G.fld('Google Maps key', 'googleKey', '', 'text', 'autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste the key from your Google Cloud project"')}
+        ${G.keyCheckLine()}
         <p class="small muted">Used for the route map, address suggestions and drive times. Empty: no map, and Optimize orders stops by straight-line distance. Every phone of the business uses this key.</p></div>
         <div class="card"><h3>Job costing</h3>${G.fld('Labour cost per hour ($) — used for job profit', 'labourRate', S.labourRate || '', 'number', 'step="0.01" min="0" inputmode="decimal"')}</div>
         <div class="card"><h3>Invoices & quotes</h3>
@@ -191,21 +202,31 @@
         <button class="btn block">Save settings</button></form>`;
     },
     after(root) {
-      root.querySelector('#setForm').onsubmit = e => {
+      root.querySelector('#setForm').onsubmit = async e => {
         e.preventDefault();
-        const S = G.db().settings, fd = new FormData(e.target);
+        const S = G.db().settings, fd = new FormData(e.target), keyBefore = String(S.googleKey || '').trim();
+        // The tax card and the Maps key are in the locked space: shut, their boxes are not on the form; a change typed while
+        // it was open is saved only while it is (asked again if it shut meanwhile).
+        const taxHere = fd.has('taxRate'), keyTyped = String(fd.get('googleKey') || '').trim();
+        const taxChanged = taxHere && (!!fd.get('taxOn') !== (!S.taxOff && +S.taxRate > 0) || String(fd.get('taxRate')) !== String(+S.taxRate || '')
+          || String(fd.get('taxLabel') || '') !== String(S.taxLabel || '') || String(fd.get('taxNo') || '') !== String(S.taxNo || ''));
+        if ((taxChanged || (keyTyped && keyTyped !== keyBefore)) && !(await G.unlockSpace(taxChanged ? 'Changing the tax' : 'Changing the Maps key'))) return;
         // Invoice / quote numbers can never go back to a number already used.
         const maxInv = Math.max(0, ...G.all('invoices').map(i => +i.num || 0)), maxQ = Math.max(0, ...G.all('quotes').map(q => +q.num || 0));
         if (+fd.get('nextInvoice') <= maxInv) { G.warn(`Next invoice # must be above ${maxInv} (already used)`); return; }
         if (+fd.get('nextQuote') <= maxQ) { G.warn(`Next quote # must be above ${maxQ} (already used)`); return; }
-        const t = G.today(), nowRate = G.rateOn(t), oldRate = +S.taxRate || 0, oldFrom = S.taxFrom || '';
-        for (const [k, v] of fd) { if (k === 'taxFrom') continue; if (['taxRate', 'nextQuote', 'nextInvoice', 'quoteValidDays', 'labourRate'].includes(k)) { if (v !== '') S[k] = +v; } else S[k] = String(v).trim(); }
-        G.setTaxRate(S, oldRate, oldFrom, nowRate, fd.get('taxFrom') || t);
+        if (fd.get('taxOn') && !(+fd.get('taxRate') > 0)) { G.warn('Enter the tax rate, or untick Charge tax'); return; }
+        const pm = fd.getAll('payMethod'); if (!pm.length) { G.warn('Tick at least one payment method you take'); return; }
+        for (const [k, v] of fd) { if (k === 'taxOn' || k === 'payMethod') continue; if (k === 'googleKey' && !String(v).trim()) continue;   /* an empty box keeps the saved key */ if (['taxRate', 'nextQuote', 'nextInvoice', 'quoteValidDays', 'labourRate'].includes(k)) { if (v !== '') S[k] = +v; } else S[k] = String(v).trim(); }
+        if (taxHere) { if (fd.get('taxOn')) delete S.taxOff; else S.taxOff = true; }
+        if (pm.length === G.PAY_METHODS.length) delete S.payMethods; else S.payMethods = G.PAY_METHODS.filter(m => pm.includes(m));   // every method = none stored   // the tax switch (7 Dec): off is stored, the rate kept
         S.autoApplyCredit = !!fd.get('autoApplyCredit');
         if (fd.get('googleUse')) delete S.googleOff; else S.googleOff = true; delete S.googleUse;   // the Maps switch: off is stored, on is the default
         G.fixSettings(S);
-        if (G.gmapsReset) { const waits = !S.googleOff && G.gmapsKeyWaits(); G.gmapsReset(); if (waits) { G.save(); G.toast('Settings saved · the new Maps key is used by the map from the next app start'); G.render(); return; } }
-        G.save(); G.toast('Settings saved'); G.render();
+        const keyNew = String(S.googleKey || '').trim() !== keyBefore;
+        if (G.gmapsReset) { const waits = !S.googleOff && G.gmapsKeyWaits(); G.gmapsReset(); if (waits) { G.save(); G.state.keyCheck = keyNew && S.googleKey ? { state: 'later' } : G.state.keyCheck; G.state.keyEdit = false; G.render(); G.saved(G.$('#setForm')); return; } }
+        G.state.keyEdit = false; G.save(); G.render(); G.saved(G.$('#setForm'));
+        if (keyNew && G.gkey()) G.checkMapsKey();   // the Maps key: checked once with Google, the answer shown in its card
       };
       root.querySelector('#logoBtn').onclick = async () => {
         const id = await G.takePhoto(); if (!id) return;
@@ -217,12 +238,35 @@
     }
   };
 
+  // The Maps key (the button standard, owner 4–7 Dec): shown masked once saved, only its last 4 characters; "Change key"
+  // opens an empty box for a new one — the saved key is never shown again (an empty box keeps it). After a save the key is
+  // checked once with Google; the wait and the answer show in the card, never on the Save button.
+  G.act('keyChange', async () => { if (!(await G.unlockSpace('Changing the Maps key'))) return; G.state.keyEdit = true; G.render(); const i = G.$('#setForm [name=googleKey]'); if (i) i.focus(); });
+  G.keyCheckLine = () => { const k = G.state.keyCheck; if (!k) return '<p class="small key-check" hidden></p>';
+    return k.state === 'checking' ? '<p class="small key-check">Checking with Google…</p>'
+      : k.state === 'ok' ? '<p class="small green-t key-check">✓ Google accepted the key</p>'
+      : k.state === 'later' ? '<p class="small muted key-check">Saved. Google is asked about the new key when the app next starts (the map library loads once per start).</p>'
+      : `<p class="small red-t key-check">Google did not accept the key: ${h(k.why || 'no answer')}</p>`; };
+  G.checkMapsKey = async () => {
+    const paint = () => { const c = G.$('#setForm .key-check'); if (c) c.outerHTML = G.keyCheckLine(); };
+    G.state.keyCheck = { state: 'checking' }; paint();
+    let res;
+    try {
+      G.gmapsAuthFailed = false;
+      await G.gmaps();
+      await new Promise(r => setTimeout(r, 2500));   // Google tells of a key it refuses a moment after its library loads
+      if (G.gmapsAuthFailed) res = { state: 'bad', why: 'Google refused it (check the key and its restrictions in your Google Cloud project)' };
+      else { const a = String(G.db().settings.address || '').trim(); res = { state: 'ok' }; if (a) { const p = await G.geocode(a).catch(() => null); if (!p) res = { state: 'bad', why: 'the map loaded, but your business address got no answer' }; } }
+    } catch (e) { res = { state: 'bad', why: G.mapsWhy(e) || String(e.message || e) }; }
+    G.state.keyCheck = res; paint();
+  };
+
   // ---------- reminders (local notifications) ----------
   V.reminders = {
     title: 'Reminders', tab: 'more',
     render() {
       const S = G.db().settings, native = !!(G.native() && G.native().LocalNotifications);
-      return `<form id="remForm" class="card">
+      return `<form id="remForm" class="card" data-keep>
         <p class="small muted">Phone notifications from the app itself — they work offline and are only for you.</p>
         <label class="checkline"><input type="checkbox" name="notifyMorning" ${S.notifyMorning ? 'checked' : ''}> Morning job list (e.g. "Today: 6 jobs, first 9:00 AM Raj Patel")</label>
         ${G.fld('Time', 'notifyTime', S.notifyTime, 'time')}
@@ -257,7 +301,7 @@
       root.querySelector('#remForm').onsubmit = async e => {
         e.preventDefault(); const S = G.db().settings, fd = new FormData(e.target);
         S.notifyReminders = !!fd.get('notifyReminders'); S.notifyMorning = !!fd.get('notifyMorning'); S.notifyOverdue = !!fd.get('notifyOverdue'); S.notifyQuotes = !!fd.get('notifyQuotes'); S.notifyTime = fd.get('notifyTime') || '07:00';
-        G.save(); await G.scheduleNotifications(true); G.toast('Reminders saved');
+        G.save(); G.saved(e.target); await G.scheduleNotifications(true);
       };
     }
   };
@@ -313,7 +357,7 @@
       const S = G.db().settings, native = !!G.native();
       const n = k => G.all(k).length;
       return `<div class="card"><h3>On this phone</h3>
-          <p class="small">${n('customers')} customers · ${n('properties')} properties · ${n('jobs')} jobs · ${n('visits')} visits · ${n('quotes')} quotes · ${n('invoices')} invoices · ${n('payments')} payments · ${n('expenses')} expenses</p>
+          <p class="small">${G.nOf(n('customers'), 'customer', 'customers')}${(k => k ? ` (${k} inactive or prospects)` : '')(G.all('customers').filter(c => G.isInactive(c) || c.prospect).length)} · ${G.nOf(n('properties'), 'property', 'properties')} · ${G.nOf(n('jobs'), 'job', 'jobs')} · ${G.nOf(n('visits'), 'visit', 'visits')} · ${G.nOf(n('quotes'), 'quote', 'quotes')} · ${G.nOf(n('invoices'), 'invoice', 'invoices')} · ${G.nOf(n('payments'), 'payment', 'payments')} · ${n('expenses')} expenses</p>
           <p class="small muted">⚠ Uninstalling the app or clearing its storage deletes this data. Keep backups.</p></div>
         ${native ? `<div class="card"><h3>Automatic daily backup</h3>
           <label class="checkline"><input type="checkbox" id="autoB" ${S.autoBackup ? 'checked' : ''}> Save an encrypted backup every day to <b>Documents/GarudaCRM</b></label>
@@ -349,7 +393,7 @@
             try { txt = await G.decrypt(txt, pass); } catch (err) { G.warn('Wrong password'); return; }
           }
           const d = JSON.parse(txt), count = (d.customers || d.clients || []).length;
-          if (!(await G.confirm(`Restore backup with ${count} customers? Everything on this phone will be replaced.`, 'Restore'))) return;
+          if (!(await G.confirm(`Restore backup with ${G.nOf(count, 'customer', 'customers')}? Everything on this phone will be replaced.`, 'Restore'))) return;
           await G.importData(txt); G.go('#/');
           // The PIN belongs to the phone, not the backup: a phone without one gets a short note.
           if (!G.db().settings.pinHash) G.warnAct('Backup restored. No PIN on this phone — set one in More → App lock.', 'Set PIN', () => G.go('#/security'));
@@ -373,12 +417,22 @@
     // password typed here is optional and saving unencrypted is warned about, as before.
     const pass = G.db().settings.backupPass || (G.$('#bpass') || {}).value || '', photos = !!(G.$('#bphotos') || {}).checked;
     if (!pass && !(await G.confirm('No password: anyone who gets this file can read all your customers and invoices. Save it unencrypted?', 'Save anyway'))) return;
-    G.toast('Preparing backup…');
-    let data = await G.exportData(photos);
-    if (pass) data = await G.encrypt(data, pass);
-    G.saveFile(`garuda-crm-backup-${G.today()}${pass ? '-locked' : ''}.json`, data, 'application/json');
+    // The button feedback standard (7 Dec): a real wait says so; a failure is told on the button, with the reason — never
+    // hidden (Cosmo's item 4: an error here used to stay silent). On the phone: Save and Share.
+    if (G.fbBusyNow('exportBackup:')) return;
+    const end = G.fbBusy('exportBackup:', 'Preparing…');
+    let data;
+    try { data = await G.exportData(photos); if (pass) data = await G.encrypt(data, pass); }
+    catch (e) { end('fail', 'Could not save the backup', { why: String((e && e.message) || e) }); return; }
+    end();
+    await G.saveFile(`garuda-crm-backup-${G.today()}${pass ? '-locked' : ''}.json`, data, 'application/json', false, { choose: true, noSave: !pass, btn: 'exportBackup:' });
   });
-  G.act('backupNow', async () => { const w = await G.autoBackup(true); G.warn(w ? 'Backup saved to ' + w : 'Backup failed'); G.render(); });
+  G.act('backupNow', async () => {
+    if (G.fbBusyNow('backupNow:')) return;
+    const end = G.fbBusy('backupNow:', 'Backing up…');
+    let w = false, why = ''; try { w = await G.autoBackup(true); } catch (e) { why = String((e && e.message) || e); }
+    G.render(); if (w) end('words', 'Saved ✓'); else end('fail', 'Could not back up', { why: why || 'the phone did not write the file' });
+  });
   G.act('custCsv', () => {
     const rows = [['Name', 'Business', 'Phone', 'Mobile', 'Email', 'Billing address', 'Properties', 'Price per cut', 'Tags', 'Balance', 'Credit', 'Deposits held', 'Lifetime paid', 'Payment terms', 'Notes']]
       .concat(G.all('customers').map(c => [c.name, c.company, c.phone, c.phone2, c.email, c.billingAddress, G.propsOf(c.id).map(p => p.address).join(' | '), G.propsOf(c.id).map(p => p.pricePerCut || '').join(' | '), (c.tags || []).join('; '), G.customerBalance(c.id), G.customerCredit(c.id), G.r2(G.heldDeposits(c.id).reduce((s, p) => s + p.amount, 0)), G.customerLifetime(c.id), G.termLabel(G.custTerm(c.id)), c.notes]));
@@ -446,6 +500,69 @@
     await G.addrRemove(); G.toast('Address list removed'); G.render();
   });
 
+  // ---------- the locked space (security package stage 1; the owner's build go of 7 Dec) ----------
+  // What can hurt the business most sits behind one lock: Backup & restore, the imports (old app, past seasons), the
+  // whole-books exports (Reports → Export everything), the tax card, the Maps key, changing the server, the team's changes
+  // and Remove for good. A report's own Excel or PDF stays outside (the owner's decision 4). Unlock: on the phone the
+  // fingerprint or face (the phone's own prompt — the app gets only yes or no, never the fingerprint), else the app PIN;
+  // with neither, and on the web, the code from the authenticator app (a code typed in the last 4 minutes counts). Open
+  // for 5 minutes, and shut the moment the app goes to the background.
+  const OPEN_MS = 5 * 60000; let openUntil = 0, closer = null, shutAt = Date.now();
+  G.SPACE = { backup: 'Backup & restore', import: 'Importing from your old app', past: 'Past seasons' };   // whole screens
+  // a code typed since the lock last shut (and still fresh: 4 minutes) is an unlock too — the web asks it once, not twice
+  const codeOpens = () => { const a = G.phone().auth; return !!(G.codeFresh && G.codeFresh() && +a.codeAt + (+a.lag || 0) > shutAt); };
+  G.spaceOpen = () => Date.now() < openUntil || codeOpens();
+  const here = () => (location.hash.replace(/^#\/?/, '') || '').split('/')[0];
+  G.spaceClose = () => { const was = openUntil > 0 || codeOpens(); openUntil = 0; shutAt = Date.now(); clearTimeout(closer);
+    if (was && (G.SPACE[here()] || here() === 'settings') && !G.sheetOpen()) G.render(); };
+  const opened = () => { openUntil = Date.now() + OPEN_MS; clearTimeout(closer); closer = setTimeout(G.spaceClose, OPEN_MS + 50); return true; };
+  document.addEventListener('visibilitychange', () => { if (document.hidden) G.spaceClose(); });
+  // the phone's own fingerprint / face prompt (null: none on this phone; false: not given)
+  const bioOk = async (what, pin) => {
+    const N = G.native(), B = N && N.BiometricAuthNative; if (!B) return null;
+    try { const c = await B.checkBiometry(); if (!c || !c.isAvailable) return null; } catch (e) { return null; }
+    try { await B.internalAuthenticate({ reason: what, androidTitle: 'Unlock', androidSubtitle: what, cancelTitle: pin ? 'Use the app PIN' : 'Cancel', allowDeviceCredential: false, androidConfirmationRequired: false }); return true; }
+    catch (e) { return false; } };
+  // the app PIN (the same wrong-PIN count and wait as the app lock)
+  const pinWait = S => Math.max(0, (+S.pinLockUntil || 0) - Date.now());
+  const askPin = what => new Promise(res => {
+    const S = G.db().settings; let ok = false;
+    G.openSheet(`<h2>Unlock</h2><p class="small">${h(what)} is in the locked space. Type the app PIN to open it for 5 minutes.</p>
+      <form id="spacePin" data-noask>${G.fld('App PIN', 'pin', '', 'password', 'inputmode="numeric" maxlength="6" required autocomplete="off"')}${G.formEnd('Unlock')}</form>`, async (fd, f) => {
+      const w = pinWait(S); if (w) { G.warn(`Too many wrong PINs. Try again in ${w > 60000 ? Math.ceil(w / 60000) + ' min' : Math.ceil(w / 1000) + ' s'}.`); return false; }
+      if (await G.checkPin(String(fd.get('pin') || ''), S.pinHash)) { S.pinFails = 0; S.pinLockUntil = 0; G.save(); ok = true; return; }
+      S.pinFails = (+S.pinFails || 0) + 1; if (S.pinFails >= 5) S.pinLockUntil = Date.now() + Math.min(15 * 60000, 30000 * 2 ** (S.pinFails - 5));
+      G.save(); const i = f.querySelector('[name=pin]'); if (i) i.value = '';
+      G.warn('Wrong PIN' + (S.pinFails >= 3 && S.pinFails < 5 ? ` · ${5 - S.pinFails} more tr${5 - S.pinFails === 1 ? 'y' : 'ies'} before a wait` : '')); return false;
+    });
+    G.sheetGone(() => res(ok));
+    const i = G.$('#spacePin [name=pin]'); if (i) try { i.focus(); } catch (e) { /* fine */ }
+  });
+  const canCode = () => { const a = G.phone().auth; return !!(a && a.access && !a.pending && !a.expired && a.aal === 'aal2' && G.freshCode); };
+  // Can this phone open the locked space at all without an app PIN (a fingerprint or face, or a two-factor sign-in)?
+  G.spaceMeans = async () => { if (canCode()) return true; if (G.WEB) return false;
+    const N = G.native(), B = N && N.BiometricAuthNative; if (!B) return false;
+    try { const c = await B.checkBiometry(); return !!(c && c.isAvailable); } catch (e) { return false; } };
+  // true once open (asks for what it needs); false: not opened (cancelled, or nothing to open it with — said so)
+  G.unlockSpace = async what => {
+    if (G.spaceOpen()) return true;
+    const S = G.db().settings;
+    if (!G.WEB) {
+      const b = await bioOk(what, !!S.pinHash);
+      if (b) return opened();
+      if (S.pinHash) return (await askPin(what)) ? opened() : false;
+      if (b === false && !canCode()) return false;
+    }
+    if (canCode()) return (await G.freshCode(what, true)) ? opened() : false;
+    G.warn(G.WEB ? `${what} is in the locked space, which opens with the code from your authenticator app: sign in with two-factor first.`
+      : `${what} is in the locked space. Set an app PIN first (More → App lock): the locked space then opens with your fingerprint or face, or that PIN.`);
+    return false;
+  };
+  G.spaceCard = what => `<div class="card lock-card"><h3>🔒 ${h(what)} is locked</h3>
+    <p class="small muted">What can hurt the business most is behind a lock. It opens with ${G.WEB ? 'the code from your authenticator app' : 'your fingerprint or face, the app PIN, or the code from your authenticator app'} for 5 minutes, and shuts when you leave the app.</p>
+    <button class="btn block" data-act="spaceUnlock" data-what="${h(what)}">🔓 Unlock</button></div>`;
+  G.act('spaceUnlock', async d => { if (await G.unlockSpace(d.what || 'This')) G.render(); });
+
   // ---------- PIN lock ----------
   V.security = {
     title: 'App lock', tab: 'more',
@@ -454,18 +571,24 @@
       return `<div class="card"><h3>PIN lock is ${on ? 'ON' : 'OFF'}</h3>
         <p class="small muted">Asks for a 4–6 digit PIN when the app opens or comes back after a minute in the background.</p>
         <button class="btn block" data-act="setPin">${on ? 'Change PIN' : 'Turn on PIN'}</button>
-        ${on ? '<div style="height:8px"></div><button class="btn red block" data-act="clearPin">Turn off PIN</button>' : ''}</div>
-        <p class="small muted">If you forget the PIN you'll need to clear the app's data and restore a backup.</p>`;
+        ${on ? '<div style="height:8px"></div><button class="btn red block" data-act="clearPin">Turn off PIN</button>' : ''}
+        <p class="small muted">🔒 Turning the PIN on, changing it or turning it off is in the locked space: it asks to unlock first (your fingerprint or face, the PIN itself, or the code from your authenticator app).</p></div>
+        <p class="small muted">If you forget the PIN, your fingerprint or face, or the code from your authenticator app, opens the locked space to set a new one; with neither, clear the app's data and sign in again.</p>`;
     }
   };
-  G.act('setPin', () => {
+  // The app PIN's own settings are in the locked space (owner, 8 Dec): otherwise someone holding the open phone could set a
+  // PIN and then open the locked space with it. A first PIN on a phone with nothing else to open the space (no fingerprint or
+  // face, no two-factor sign-in) is set without asking: there is no lock to get past yet.
+  const pinGate = async what => (!G.db().settings.pinHash && !(await G.spaceMeans())) || G.unlockSpace(what);
+  G.act('setPin', async () => {
+    if (!(await pinGate(G.db().settings.pinHash ? 'Changing the app PIN' : 'Turning on the app PIN'))) return;
     G.openSheet(`<h2>Set PIN</h2><form>${G.fld('New PIN (4–6 digits)', 'p1', '', 'password', 'inputmode="numeric" pattern="[0-9]{4,6}" required autocomplete="off"')}
       ${G.fld('Repeat PIN', 'p2', '', 'password', 'inputmode="numeric" pattern="[0-9]{4,6}" required autocomplete="off"')}${G.formEnd('Save PIN')}</form>`, async fd => {
       if (fd.get('p1') !== fd.get('p2')) { G.warn("PINs don't match"); return false; }
       const S = G.db().settings; S.pinHash = await G.hashPin(fd.get('p1')); S.pinLen = fd.get('p1').length; S.pinFails = 0; S.pinLockUntil = 0; G.save(); G.toast('PIN lock on'); G.render();
     });
   });
-  G.act('clearPin', () => { const S = G.db().settings; S.pinHash = ''; S.pinLen = 0; G.save(); G.toast('PIN lock off'); G.render(); });
+  G.act('clearPin', async () => { if (!(await pinGate('Turning off the app PIN'))) return; const S = G.db().settings; S.pinHash = ''; S.pinLen = 0; G.save(); G.toast('PIN lock off'); G.render(); });
   G.showLock = function () {
     if (!G.db().settings.pinHash || document.getElementById('lock')) return;
     const el = document.createElement('div'); el.id = 'lock';
@@ -567,88 +690,6 @@
   G.act('tsWeek', d => { const cur = G.state.filter.tsWeek || G.addDays(G.today(), -((G.dow(G.today()) + 6) % 7)); G.state.filter.tsWeek = G.addDays(cur, +d.val); G.render(); });
   G.act('exportTime', () => G.xlsxExport({ title: 'Timesheets', base: 'Timesheets', sheets: [{ name: 'Timesheets', rows: [['Date', 'Customer', 'Job #', 'Job', 'Minutes', 'Hours', 'Note']].concat(G.all('timesheets').slice().sort((a, b) => a.date.localeCompare(b.date)).map(t => { const j = G.get('jobs', t.jobId) || {}; return [t.date, G.customer(j.customerId).name, j.num, j.title, t.minutes, G.r2(t.minutes / 60), t.note]; })) }] }));
 
-  // ---------- Tax change list: who to tell before the new rate starts, and what still has the old rate ----------
-  const perVisit = j => ['per_visit', 'monthly'].includes(j.billing);
-  const priceAt = (j, rate) => G.calc(j.items, j.discount, j.discountPct, j.discMode, rate);
-  G.taxChangeList = () => {
-    const S = G.db().settings, C = S.taxChange; if (!C) return null;
-    const t = G.today(), yr = t.slice(0, 4) + '-01-01', next = {};
-    G.all('visits').forEach(v => { if (v.status !== 'scheduled' || v.date < t) return; const j = G.get('jobs', v.jobId); if (!j || j.status !== 'active') return; if (!next[j.id] || v.date < next[j.id]) next[j.id] = v.date; });
-    const byCust = {};
-    Object.keys(next).forEach(id => { const j = G.get('jobs', id); (byCust[j.customerId] = byCust[j.customerId] || []).push(j); });
-    const row = (c, jobs, booked) => {
-      const items = jobs.map(j => ({ j, next: next[j.id] || '', a: priceAt(j, C.before), b: priceAt(j, C.rate) }));
-      return { c, booked, items, same: items.every(x => x.a.total === x.b.total), told: (C.told || {})[c.id] || '' };
-    };
-    const up = Object.keys(byCust).map(cid => G.get('customers', cid)).filter(Boolean)
-      .map(c => row(c, byCust[c.id].sort((a, b) => next[a.id].localeCompare(next[b.id])), true)).sort((a, b) => a.items[0].next.localeCompare(b.items[0].next) || a.c.name.localeCompare(b.c.name));
-    const worked = new Set();
-    G.all('visits').forEach(v => { if (v.status === 'done' && v.date >= yr) { const j = G.get('jobs', v.jobId); if (j) worked.add(j.customerId); } });
-    G.all('invoices').forEach(i => { if (i.status !== 'void' && (i.issued || '') >= yr) worked.add(i.customerId); });
-    const season = [...worked].filter(cid => !byCust[cid]).map(cid => G.get('customers', cid)).filter(c => c && !c.prospect)
-      .map(c => { const js = G.all('jobs').filter(j => j.customerId === c.id && j.status !== 'cancelled').sort((a, b) => (b.created || '').localeCompare(a.created || '')); return row(c, js.slice(0, 1), false); })
-      .sort((a, b) => a.c.name.localeCompare(b.c.name));
-    const quotes = G.all('quotes').filter(q => ['draft', 'sent', 'approved'].includes(q.status) && !q.jobId && !q.invoiceId && +q.taxRate !== +C.rate);
-    const drafts = G.all('invoices').filter(i => i.status === 'draft' && +i.taxRate !== +C.rate);
-    const toTell = up.concat(season).filter(r => !r.same);
-    return { C, up, season, quotes, drafts, toTell, told: toTell.filter(r => r.told).length };
-  };
-  G.taxChangeInfo = () => {
-    const L = G.taxChangeList(); if (!L || L.C.done) return null;
-    const left = [L.quotes.length && `${L.quotes.length} quote${L.quotes.length > 1 ? 's' : ''}`, L.drafts.length && `${L.drafts.length} draft${L.drafts.length > 1 ? 's' : ''}`].filter(Boolean).join(' and ');
-    return { title: `${G.taxName()} ${+L.C.rate}% from ${G.fmtShort(L.C.from)} — tell your customers`, sub: `${L.told} of ${L.toTell.length} told` + (left ? ` · ${left} to update` : '') };
-  };
-  G.taxChangeCard = () => { const i = G.taxChangeInfo(); return i ? `<div class="list"><a class="row" href="#/taxchange"><div class="avatar sm">📣</div><div class="main"><b class="gold-t">${h(i.title)}</b><small>${h(i.sub)}</small></div><span class="muted">›</span></a></div>` : ''; };
-  // The text message: first name, the start day, and each job's new price (tax added on top).
-  G.taxMsg = r => {
-    const S = G.db().settings, C = S.taxChange, name = G.taxName(), first = String(r.c.name || '').trim().split(/\s+/)[0] || 'there';
-    const head = +C.rate > +C.before ? `from ${G.fmtDateY(C.from)}, ${name} (${+C.rate}%) will be added to our invoices.` : `from ${G.fmtDateY(C.from)}, ${name} on our invoices changes to ${+C.rate}%.`;
-    const lines = r.items.filter(x => x.a.total !== x.b.total).map(x => `Your ${String(x.j.title || 'service').toLowerCase()} will be ${money(G.r2(x.b.sub - x.b.disc))} + ${money(x.b.tax)} ${name} = ${money(x.b.total)}${perVisit(x.j) ? ' per visit' : ''}.`);
-    return `Hi ${first}, ${head} ${lines.join(' ')} Thank you!${S.bizName ? ' — ' + S.bizName : ''}`.replace(/\s+/g, ' ').trim();
-  };
-  V.taxchange = {
-    title: 'Tax change', tab: 'more',
-    render() {
-      const L = G.taxChangeList();
-      if (!L) return G.empty('No tax change to tell customers about. It appears here when you change the rate in Business settings.');
-      const C = L.C, name = G.taxName();
-      const custRow = r => {
-        const ph = r.c.phone || r.c.phone2, detail = r.same ? `No ${name} on their work (tax unticked)` : r.items.map(x => `${x.j.title || 'Job'}${x.next ? ' · next ' + G.fmtShort(x.next) : ''} · ${money(x.a.total)} → ${money(x.b.total)}${perVisit(x.j) ? '/visit' : ''}`).join(' · ');
-        const btns = r.same ? '' : (ph ? `<a class="btn alt sm" data-link href="${h(G.sms(ph, G.taxMsg(r)))}">💬 Text</a>` : `<button class="btn alt sm" data-act="taxCopy" data-cid="${r.c.id}">Copy text</button>`)
-          + `<button class="btn sm ${r.told ? 'gold' : 'alt'}" data-act="taxTold" data-cid="${r.c.id}">${r.told ? '✓ Told' : 'Told?'}</button>`;
-        return `<div class="row"><div class="main"><a data-link href="#/customer/${r.c.id}"><b>${h(r.c.name)}</b></a><small>${h(detail)}</small>${ph ? `<small>${h(G.phoneFmt(G.phoneClean(ph)))}</small>` : ''}</div><div class="right tax-btns">${btns}</div></div>`;
-      };
-      const sec = (title, rows, empty) => `<div class="section-h"><h2>${title}</h2></div>` + (rows.length ? `<div class="list">${rows.map(custRow).join('')}</div>` : G.empty(empty));
-      return `<div class="card"><h3>${h(name)} ${+C.rate}% from ${h(G.fmtDateY(C.from))}</h3>
-          <p class="small muted">Until then ${+C.before}%. Invoices dated from ${h(G.fmtShort(C.from))} add ${h(name)} on top of your prices. Tell your customers first: 💬 Text opens your messages with the note written for you (nothing is sent until you send it). Tick “Told” as you go.</p>
-          <p><b>${L.told} of ${L.toTell.length} told</b></p>
-          <div class="actions"><button class="btn alt" data-act="taxExport">⬇ Excel list</button><button class="btn alt" data-act="taxDone">Finished — close the list</button></div></div>`
-        + sec(`Visits booked · ${L.up.length}`, L.up, 'No customers with visits booked.')
-        + sec(`Had work this year, nothing booked · ${L.season.length}`, L.season, 'Nobody else this year.')
-        + `<div class="section-h"><h2>Open quotes at the old rate · ${L.quotes.length}</h2></div>` + (L.quotes.length
-          ? `<div class="list">${L.quotes.map(q => `<a class="row" href="#/quote/${q.id}"><div class="main"><b>${h(G.docNo(q))} · ${h(G.customer(q.customerId).name)}</b><small>${h(q.title || '')} · ${+q.taxRate}% · ${money(G.calcDoc(q).total)} → ${money(G.calc(q.items, q.discount, q.discountPct, q.discMode, C.rate).total)}</small></div></a>`).join('')}</div>
-             <button class="btn block mt" data-act="taxUpdQuotes">Update all ${L.quotes.length} to ${+C.rate}%</button><p class="small muted pad-l">A quote already sent shows the old price: send it again after updating.</p>`
-          : G.empty('None.'))
-        + `<div class="section-h"><h2>Draft invoices at the old rate · ${L.drafts.length}</h2></div>` + (L.drafts.length
-          ? `<div class="list">${L.drafts.map(i => `<a class="row" href="#/invoice/${i.id}"><div class="main"><b>${h(G.docNo(i))} · ${h(G.customer(i.customerId).name)}</b><small>${+i.taxRate}% · ${money(G.calcDoc(i).total)}</small></div></a>`).join('')}</div>
-             <button class="btn block mt" data-act="taxUpdDrafts">Update all ${L.drafts.length} to ${+C.rate}%</button>`
-          : G.empty('None.'));
-    }
-  };
-  G.act('taxTold', d => { const C = G.db().settings.taxChange; if (!C) return; C.told = C.told || {}; if (C.told[d.cid]) delete C.told[d.cid]; else C.told[d.cid] = G.today(); G.save(); G.render(); });
-  G.act('taxCopy', async (d, el) => {
-    const L = G.taxChangeList(), r = L && L.toTell.find(x => x.c.id === d.cid); if (!r) return;
-    try { await navigator.clipboard.writeText(G.taxMsg(r)); el.textContent = 'Copied ✓'; } catch (e) { G.warn('Could not copy — the message is: ' + G.taxMsg(r)); }
-  });
-  G.act('taxUpdQuotes', () => { const L = G.taxChangeList(); if (!L) return; G.undoable('', () => L.quotes.forEach(q => { q.taxRate = +L.C.rate; }), { ask: `Update ${L.quotes.length} quote${L.quotes.length > 1 ? 's' : ''} to ${+L.C.rate}%?`, yes: 'Update' }); });
-  G.act('taxUpdDrafts', () => { const L = G.taxChangeList(); if (!L) return; G.undoable('', () => L.drafts.forEach(i => { i.taxRate = +L.C.rate; }), { ask: `Update ${L.drafts.length} draft invoice${L.drafts.length > 1 ? 's' : ''} to ${+L.C.rate}%?`, yes: 'Update' }); });
-  G.act('taxDone', () => G.undoable('', () => { G.db().settings.taxChange.done = true; location.hash = '#/settings'; }, { ask: 'Close the tax change list? Your rate and its start day stay as they are.', yes: 'Close list', danger: false }));
-  G.act('taxExport', () => {
-    const L = G.taxChangeList(); if (!L) return;
-    const rows = [['Customer', 'Phone', 'Email', 'Group', 'Job', 'Next visit', 'Price now ($)', 'Price with tax ($)', 'Told']];
-    [[L.up, 'Visits booked'], [L.season, 'Had work this year']].forEach(([list, grp]) => list.forEach(r => (r.items.length ? r.items : [{}]).forEach(x => rows.push([r.c.name, G.phoneFmt(G.phoneClean(r.c.phone || r.c.phone2)), r.c.email || '', grp, x.j ? x.j.title : '', x.next || '', x.a ? x.a.total : '', x.b ? x.b.total : '', r.told || '']))));
-    G.xlsxExport({ title: `${G.taxName()} ${+L.C.rate}% from ${L.C.from} — customers to tell`, base: 'Tax-change', sheets: [{ name: 'Customers', rows }] });
-  });
   // ---------- Deleted items (N5): what was deleted, when, by whom, the amount; Restore puts it back ----------
   V.deleted = {
     title: 'Deleted items', tab: 'more',
@@ -658,7 +699,8 @@
       const ready = G.erasableRemoved(), readyHtml = ready.length ? `<div class="section-h"><h2>Ready to erase</h2></div><p class="small muted pad-l">Removed customers whose invoices and payments are past the 6 years tax rules require.</p><div class="list">${ready.map(c => `<div class="row"><div class="main"><b>Removed customer</b><small>${h(G.customerFile(c.id).invoices + ' invoices · ' + G.customerFile(c.id).payments + ' payments')} · kept until ${h(G.fmtDateY(G.eraseReadyOn(c.id)))}</small></div><div class="right">${G.isOwner() ? `<button class="btn red sm" data-act="eraseRemoved" data-id="${c.id}">Erase records</button>` : ''}</div></div>`).join('')}</div>` : '';
       if (!list.length && readyHtml) return readyHtml;
       if (!list.length) return G.empty('Nothing deleted yet. Anything you delete (payments, invoices, quotes, jobs, visits, customers…) is listed here and can be put back.');
-      return readyHtml + `<p class="small muted pad-l">Everything deleted is kept here — what, when, who and the amount. Restore puts it back as it was. A finished job, a job paid on the spot and a merge are listed too: Undo takes back just that change.</p><div class="list">${list.map(e => {
+      // Item 59 leftover (owner, 8 Dec): two headings — what was deleted (Restore) and the changes recorded with an Undo.
+      const row = e => {
         const when = new Date(e.at).toLocaleString('en-CA', { dateStyle: 'medium', timeStyle: 'short' });
         const cust = !e.restoredAt && ((e.items || {}).customers || [])[0];
         const tail = e.change ? (e.undoneAt ? `<span class="small muted">Undone ${h(G.fmtShort(new Date(e.undoneAt).toISOString().slice(0, 10)))}</span>` : `<button class="btn alt sm" data-act="undoChange" data-id="${e.id}">Undo</button>`)
@@ -666,30 +708,42 @@
           : (e.restore === false ? '' : `<button class="btn alt sm" data-act="restoreDeleted" data-id="${e.id}">Restore</button>`)
             + (cust && G.isOwner() ? `<button class="btn red sm" data-act="forgetDeleted" data-id="${e.id}">Remove for good</button>` : '');
         return `<div class="row"><div class="main"><b>${h(e.kind)}${e.amount ? ' · ' + money(e.amount) : ''}</b><small>${h(e.label)}</small><small>${h(when)} · ${h(G.userName(e.by))}</small></div><div class="right">${tail}</div></div>`;
-      }).join('')}</div>`;
+      };
+      const gone = list.filter(e => !e.change), changes = list.filter(e => e.change);
+      return readyHtml + (gone.length ? `<div class="section-h"><h2>Deleted</h2></div><p class="small muted pad-l">Everything deleted is kept here — what, when, who and the amount. Restore puts it back as it was.</p><div class="list" id="delGone">${gone.map(row).join('')}</div>` : '')
+        + (changes.length ? `<div class="section-h"><h2>Changes you can undo</h2></div><p class="small muted pad-l">A finished job, a job paid on the spot, a merge, and a job cancelled, paused, ended or rescheduled (with the visits it removed). Undo takes back just that change.</p><div class="list" id="delChanges">${changes.map(row).join('')}</div>` : '');
     }
   };
   // Undo one recorded change (build 4): only what it changed; refused if any of it changed since.
   G.act('undoChange', async d => {
     const e = G.get('deleted', d.id); if (!e) return;
+    // A payment this change made goes for good (the server never takes a payment back): as the other Remove-for-good roads,
+    // the locked space first, then its question, then the fresh code (owner's decision, 8 Dec). Other Undos ask neither.
+    const payGone = (e.change || []).some(c => c.col === 'payments' && !c.before);
+    if (payGone && !(await G.unlockSpace('Taking a payment back'))) return;
     if (!(await G.confirm(`Undo "${e.kind}: ${e.label}"? Everything it changed is put back as it was.`, 'Undo', false))) return;
+    if (payGone && !(await G.forGoodCode('Taking a payment back'))) return;
     const r = G.undoChange(d.id);
     if (!r.ok) { G.warn(`Can't undo: ${r.col ? 'part of it was changed since' + (r.who ? ' by ' + r.who : '') : 'it is no longer there'}. Change it back by hand.`); return; }
-    G.save(); G.render();
+    G.save(); G.render(); if (payGone) { await G.flush(); G.forGoodSend(); }
   });
   G.act('restoreDeleted', d => { const n = G.restoreDeleted(d.id); G.save(); G.render(); if (!n) G.warn('Nothing to put back — it is already there.'); });
   // A deleted customer (who had no money records — safe delete allows no other) erased for good.
   G.act('forgetDeleted', async d => {
     const e = G.get('deleted', d.id), c = e && ((e.items || {}).customers || [])[0]; if (!c || !G.isOwner()) return;
+    if (!(await G.unlockSpace('Remove for good'))) return;
     if (!(await G.confirm(`Remove ${c.name} for good? The copy kept here is erased, with anything else of theirs in Deleted items. It cannot be put back.`, 'Continue'))) return;
     if (!(await G.confirm(`This cannot be undone. Remove ${c.name} for good?`, 'Remove for good'))) return;
-    G.eraseCustomer(c.id, { full: true, jobIds: ((e.items || {}).jobs || []).map(j => j.id) }); G.save(); await G.flush(); G.render();
+    if (!(await G.forGoodCode('Remove for good'))) return;
+    G.eraseCustomer(c.id, { full: true, jobIds: ((e.items || {}).jobs || []).map(j => j.id) }); G.save(); await G.flush(); G.render(); G.forGoodSend();
   });
   G.act('eraseRemoved', async d => {
     const c = G.get('customers', d.id); if (!c || !c.removed || !G.isOwner()) return;
+    if (!(await G.unlockSpace('Erasing the records'))) return;
     const f = G.customerFile(c.id);
-    if (!(await G.confirm(`Erase this removed customer's ${f.invoices} invoices and ${f.payments} payments? They are past the 6 years tax rules require. Your past reports will no longer include them.`, 'Continue'))) return;
+    if (!(await G.confirm(`Erase this removed customer's ${G.nOf(f.invoices, 'invoice', 'invoices')} and ${G.nOf(f.payments, 'payment', 'payments')}? They are past the 6 years tax rules require. Your past reports will no longer include them.`, 'Continue'))) return;
     if (!(await G.confirm('This cannot be undone. Erase the records?', 'Erase records'))) return;
-    G.eraseCustomer(c.id, { full: true }); G.save(); await G.flush(); await G.cleanPhotos(); G.render();
+    if (!(await G.forGoodCode('Erasing the records'))) return;
+    G.eraseCustomer(c.id, { full: true }); G.save(); await G.flush(); await G.cleanPhotos(); G.render(); G.forGoodSend();
   });
 })(window.G);

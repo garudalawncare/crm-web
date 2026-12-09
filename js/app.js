@@ -13,7 +13,7 @@
   G.chips = (key, opts, cur) => `<div class="chips">${opts.map(([k, t]) => `<button class="chip ${k === cur ? 'on' : ''}" data-act="filter" data-key="${key}" data-val="${k}">${t}</button>`).join('')}</div>`;
 
   // Build 8: screens a role does not use (the server refuses what they would change anyway). name → permission (G.can).
-  G.LOCK = { settings: 'settings', docset: 'settings', fields: 'settings', taxchange: 'settings', leadset: 'settings', mapscheck: 'team', import: 'import', past: 'import', deleted: 'deleted' };
+  G.LOCK = { settings: 'settings', docset: 'settings', fields: 'settings', leadset: 'settings', mapscheck: 'team', import: 'import', past: 'import', deleted: 'deleted' };
   const shutFor = (name, crewShut) => crewShut || (G.LOCK[name] && !G.can(G.LOCK[name]));
   G.render = function (keepScroll = true) {
     const parts = (location.hash.replace(/^#\/?/, '') || 'home').split('/');
@@ -37,8 +37,10 @@
     $('#headSlot').innerHTML = !shutFor(name, crewShut) && v.head ? v.head(route.id) : '';
     const root = $('#view');
     const shut = crewShut || (G.LOCK[name] && !G.can(G.LOCK[name]));
-    root.innerHTML = shut ? G.empty(crewShut ? 'Not open to crew. Your visits are on My visits.' : `Not open to your role (${h(G.ROLE_NAME[G.role()] || G.role())}). Ask the owner if you need it.`) : v.render(route.id);
-    if (v.after && !shut) v.after(root, route.id);
+    // the locked space (security package): a whole screen in it shows its lock until it is open
+    const spaced = !shut && G.SPACE && G.SPACE[name] && !G.spaceOpen();
+    root.innerHTML = shut ? G.empty(crewShut ? 'Not open to crew. Your visits are on My visits.' : `Not open to your role (${h(G.ROLE_NAME[G.role()] || G.role())}). Ask the owner if you need it.`) : spaced ? G.spaceCard(G.SPACE[name]) : v.render(route.id);
+    if (v.after && !shut && !spaced) v.after(root, route.id);
     document.querySelectorAll('.tabbar a').forEach(a => a.classList.toggle('on', a.dataset.tab === v.tab));
     // Counter on the Invoices tab: customers with completed work not invoiced yet.
     const n = crew ? 0 : G.unbilled().length, tb = document.querySelector('.tabbar a[data-tab=invoices]');
@@ -48,6 +50,7 @@
     if (G.selBar) G.selBar();
     G.fillPhotos(root);
     G.wireDrag(root);
+    G.keepFormWire(root); G.fbRestore();   // the button feedback standard: Save grey until a change; a state survives a redraw
     if (G._focusSearch) { const s = root.querySelector(`[data-search="${G._focusSearch.key}"]`); if (s) { s.focus(); s.setSelectionRange(G._focusSearch.pos, G._focusSearch.pos); } G._focusSearch = null; }
     window.scrollTo(0, same && keepScroll ? y : 0);
   };
@@ -132,8 +135,18 @@
     document.querySelectorAll('#createStack [data-create]').forEach(b => { b.onclick = () => { const a = b.dataset.create; G.createMenu(false); if (a === 'all') quickCreate(); else G.actions[a]({}); }; });
     $('#searchBtn').onclick = search;
     $('#backBtn').onclick = () => history.length > 1 ? history.back() : G.go('#/');
-    window.addEventListener('hashchange', () => { G.closeSheet(); G.createMenu(false); if (G.mapExit) G.mapExit(); G.render(false); });
+    // Leaving a screen with changes not saved (a Settings form) asks first; "Leave" goes on, Cancel stays with the changes.
+    let leaving = false;
+    window.addEventListener('hashchange', e => {
+      const f = !leaving && G.unsavedForm();
+      if (f) { const to = location.hash; history.replaceState(null, '', new URL(e.oldURL).hash || '#/');
+        G.confirm('Leave without saving your changes?', 'Leave', false).then(ok => { if (ok) { leaving = true; f._dirty = false; location.hash = to; setTimeout(() => { leaving = false; }, 0); } });
+        return; }
+      G.closeSheet(); G.createMenu(false); if (G.mapExit) G.mapExit(); G.render(false); });
+    // Pressed: a short buzz on the phone with every button (the standard's "pressed" step; the look is in app.css).
+    document.addEventListener('pointerdown', e => { if (G.native() && navigator.vibrate && e.target.closest && e.target.closest('.btn, .tabbar a, .icon-btn')) { try { navigator.vibrate(8); } catch (x) { /* no buzz here */ } } }, { capture: true, passive: true });
     G.applyScale();
+    if (G.trustCheck) G.trustCheck();   // trust this device: 90 days from the sign-in with the code
     G.render(false);
     G.showLock();
 
@@ -152,9 +165,10 @@
       // Android back button: close sheet → go back → exit.
       P.App.addListener('backButton', () => {
         if (document.getElementById('pdfView')) G.closePdf();
+        else if (document.getElementById('xlView')) G.closeXl();
         else if (!$('#createStack').hidden) G.createMenu(false);
         else if (G.mapExit && G.mapExit()) { /* the full-screen map closed */ }
-        else if (G.sheetOpen()) G.closeSheet();
+        else if (G.sheetOpen()) G.closeSheetAsk();
         else if (route.name !== 'home') { if (TOP.includes(route.name)) G.go('#/'); else history.back(); }
         else P.App.exitApp();
       });

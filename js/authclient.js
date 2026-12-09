@@ -13,6 +13,8 @@
     const raw = (j && (j.msg || j.error_description || j.message || j.error)) || '';
     if (status === 0) return 'No connection to the server. Check the signal and try again.';
     if (/invalid login credentials/i.test(raw)) return 'Wrong email or password.';
+    // 021: the owner's team changes and Remove for good need a code typed in the last 5 minutes
+    if (/fresh code needed/i.test(raw)) return 'This needs the code from your authenticator app, typed in the last 5 minutes.';
     if (/email not confirmed/i.test(raw)) return 'This email is not confirmed yet.';
     // The address changed between asking for a code check and sending the code (Wi-Fi ↔ mobile data).
     if (/ip address(es)? mismatch/i.test(raw)) return 'Your connection changed while the code was checked. Type the newest code again.';
@@ -38,8 +40,11 @@
         return r.ok ? { ok: true, status: r.status, data: j } : { ok: false, status: r.status, error: say(r.status, j), raw: j };
       } catch (e) { return { ok: false, status: 0, error: say(0) }; } finally { if (t) clearTimeout(t); }
     }
-    // A session as the phone keeps it: tokens, when the access token ends, who, and the sign-in level.
-    const session = d => { const c = claims(d.access_token); return { access: d.access_token, refresh: d.refresh_token, expiresAt: (d.expires_at ? d.expires_at * 1000 : Date.now() + (+d.expires_in || 3600) * 1000), userId: (d.user && d.user.id) || c.sub || '', email: (d.user && d.user.email) || c.email || '', aal: c.aal || 'aal1', factors: (d.user && d.user.factors) || null }; };
+    // A session as the phone keeps it: tokens, when the access token ends, who, and the sign-in level. Also (security
+    // package, 021) when the code from the authenticator app was last given on this sign-in (codeAt, the server's time, from
+    // the token's amr claim) and how far this phone's clock is ahead of the server's (lag, from the token's issue time).
+    const codeTime = c => Math.max(0, ...(Array.isArray(c.amr) ? c.amr : []).filter(e => e && /^(mfa\/)?totp$/.test(e.method) && +e.timestamp > 0).map(e => +e.timestamp * 1000));
+    const session = d => { const c = claims(d.access_token); return { codeAt: codeTime(c), lag: +c.iat > 0 ? Date.now() - c.iat * 1000 : 0, access: d.access_token, refresh: d.refresh_token, expiresAt: (d.expires_at ? d.expires_at * 1000 : Date.now() + (+d.expires_in || 3600) * 1000), userId: (d.user && d.user.id) || c.sub || '', email: (d.user && d.user.email) || c.email || '', aal: c.aal || 'aal1', factors: (d.user && d.user.factors) || null }; };
     return {
       claims, session,
       // Joining with an invite (step 3 build 8): the account is made only with an open code (the server's sign-up hook);
@@ -77,6 +82,8 @@
       rpc: (s, fn, body) => call('/rest/v1/rpc/' + encodeURIComponent(fn), { body: body || {}, token: s.access }),
       memberships: s => call('/rest/v1/rpc/my_memberships', { body: {}, token: s.access }),
       signOut: s => call('/auth/v1/logout', { body: {}, token: s.access }),
+      // The new-device email (security package): the server's notice function, told which device a sign-in finished on.
+      deviceSeen: (s, body) => call('/functions/v1/new-device', { body, token: s.access }),
       // Photos (sync build 5): files in the server's private bucket, named '<business id>/<photo id>', reached only as
       // the signed-in person (the server's rules decide). A file is added once and never replaced (x-upsert false):
       // "already there" counts as done. Missing (not uploaded yet) is told apart from no signal.

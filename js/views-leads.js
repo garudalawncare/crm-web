@@ -47,7 +47,7 @@
       const srcs = [...new Set(G.leadsOpen().map(l => l.source).filter(Boolean))].sort();
       const row = l => { const ph = G.leadPhotos(l.id).length, ask = String(l.asked || '').slice(0, 70);
         return `<a class="row lead-row" href="#/lead/${h(l.id)}"><div class="main"><b>${h(nameOf(l))}</b>
-          <small>${h([l.source, ask].filter(Boolean).join(' · '))}</small>
+          <small>${h([l.source, ask].filter(Boolean).join(' · '))}</small>${l.status === 'lost' ? `<small class="red-t">Lost: ${h(l.lostReason || 'no reason given')}</small>` : ''}
           <small class="muted">${ago(+l.statusAt || +l.created || Date.now())} ago${G.leadBackAgain(l) ? ' · <b class="gold-t">back again</b>' : ''}${ph ? ' · 📷 ' + ph : ''}${G.leadOverdue(l) ? ' · <b class="red-t">waiting ' + ago(+l.created || Date.now()) + '</b>' : ''}</small></div>
           <div class="right">${stBadge(l)}</div></a>`; };
       return `<button class="btn block" data-act="newLead">＋ New lead</button>
@@ -102,7 +102,7 @@
           ${!q && !closed ? `<div class="actions"><button class="btn" data-act="leadQuote" data-id="${h(l.id)}">📄 Make quote</button></div>` : ''}</div>
         ${l.status === 'won' ? `<div class="card">${stBadge(l)}${l.wonAt ? ' · ' + h(when(l.wonAt)) : ''}<div class="actions">${c ? `<a class="btn alt" href="#/customer/${h(c.id)}">Open the customer</a>` : ''}
             ${job ? `<a class="btn alt" href="#/job/${h(job.id)}">Open the job</a>` : `<button class="btn" data-act="leadJob" data-id="${h(l.id)}">🔧 Set up the job</button>`}</div></div>` : ''}
-        ${l.status === 'lost' ? `<div class="card"><b class="red-t">Lost</b> · ${h(l.lostReason || 'no reason given')}${l.quotedPrice != null ? ' · quoted ' + G.money(l.quotedPrice) : ''}${l.lostNote ? `<div class="small">${h(l.lostNote)}</div>` : ''}</div>` : ''}
+        ${l.status === 'lost' ? `<div class="card"><b class="red-t">Lost</b> · ${h(l.lostReason || 'no reason given')}${l.quotedPrice != null ? ' · quoted ' + G.money(l.quotedPrice) : ''}${l.lostNote ? `<div class="small">${h(l.lostNote)}</div>` : ''}${back ? '' : `<div class="actions"><button class="btn alt" data-act="leadReopen" data-id="${h(l.id)}">Reopen the lead</button></div>`}</div>` : ''}
         ${!closed ? `<div class="actions">${l.status === 'new' ? `<button class="btn alt" data-act="leadTalking" data-id="${h(l.id)}">Mark talking</button>` : ''}
           <button class="btn gold" data-act="leadWon" data-id="${h(l.id)}">✓ Won</button><button class="btn alt" data-act="leadLost" data-id="${h(l.id)}">Lost</button></div>` : ''}
         ${(l.rounds || []).length ? `<details class="card"><summary class="small">Earlier enquiries · ${l.rounds.length}</summary>${l.rounds.map(r => `<div class="small mt">${h(G.fmtDateY(new Date(r.opened || r.closed || Date.now()).toISOString().slice(0, 10)))} · ${h(STATUS[r.outcome] || r.outcome)}${r.quotedPrice != null ? ' · quoted ' + G.money(r.quotedPrice) : ''}${r.reason ? ' · ' + h(r.reason) : ''}${r.asked ? `<br><span class="muted">${h(r.asked)}</span>` : ''}</div>`).join('')}</details>` : ''}
@@ -116,7 +116,7 @@
 
   // ---------- new lead, edit ----------
   const sourceField = cur => { const list = G.leadSourceList(), has = cur && list.includes(cur);
-    return `<label class="fld"><span>Source *</span><select name="srcPick" id="srcPick">${list.map(s => `<option ${s === cur ? 'selected' : ''}>${h(s)}</option>`).join('')}<option value="__other" ${!has ? 'selected' : ''}>Other…</option></select></label>
+    return `<label class="fld"><span>Source *</span><select name="srcPick" id="srcPick">${list.map(s => `<option ${s === cur ? 'selected' : ''}>${h(s)}</option>`).join('')}<option value="__other" ${!has ? 'selected' : ''}>Type a new source…</option></select></label>
       <div id="srcOther" ${has ? 'hidden' : ''}>${G.fld('Source (your own label)', 'srcText', has ? '' : cur || '', 'text', 'maxlength="60" autocomplete="off" placeholder="Where they found you"')}
       <label class="checkline"><input type="checkbox" name="srcKeep" checked> Add it to the list of sources</label></div>`; };
   const wireSource = s => { const p = s.querySelector('#srcPick'), o = s.querySelector('#srcOther'); if (p && o) p.onchange = () => { o.hidden = p.value !== '__other'; }; };
@@ -213,6 +213,10 @@
   G.leadQuoteSaved = q => { const l = G.get('leads', q.leadId); if (!l || l.quoteId === q.id) return; l.quoteId = q.id; if (l.status === 'new') G.leadSetStatus(l.id, 'talking'); };
   G.leadQuoteSent = q => { const l = G.get('leads', q.leadId); if (!l || ['won', 'lost'].includes(l.status)) return;
     l.quoteId = q.id; G.leadSetStatus(l.id, 'quoted', { quoteSentAt: q.sentAt || G.today(), quotedPrice: G.calcDoc(q).total }); };
+  // Item 11 (owner, 7 Dec): an approved quote offers "Mark the lead won?" the way a declined one offers "Mark the lead lost?";
+  // nothing changes by itself.
+  G.leadQuoteApproved = q => { const l = G.get('leads', q.leadId); if (!l || ['won', 'lost'].includes(l.status)) return;
+    setTimeout(() => G.warnAct(`${nameOf(l)} approved the quote. Mark the lead won?`, 'Mark won', () => G.actions.leadWon({ id: l.id })), 400); };
   G.leadQuoteDeclined = q => { const l = G.get('leads', q.leadId); if (!l || ['won', 'lost'].includes(l.status)) return;
     if (l.quotedPrice == null) l.quotedPrice = G.calcDoc(q).total;
     setTimeout(() => G.warnAct(`${nameOf(l)} declined the quote. Mark the lead lost?`, 'Mark lost', () => G.actions.leadLost({ id: l.id })), 400); };
@@ -239,6 +243,9 @@
     const cv = G.leadConvo(l.id); if (cv.length) { lines.push('', 'Conversation:'); cv.forEach(m => lines.push(`${m.who === 'us' ? 'Us' : 'Them'} (${when(m.at)}): ${m.text}`)); }
     return lines.join('\n'); };
   const jobFor = l => { const q = G.get('quotes', l.quoteId), ok = q && ['approved', 'converted'].includes(q.status) && !q.jobId;
+    // Item 12 (7 Dec): a job already made (from the quote, or for the lead) is opened, never a second one started.
+    const made = G.get('jobs', l.jobId) || (q && G.get('jobs', q.jobId));
+    if (made) { if (l.jobId !== made.id) { l.jobId = made.id; G.save(); } G.go('#/job/' + made.id); return; }
     const items = ok ? q.items.filter(i => !i.optional || i.accepted).map(i => { const x = Object.assign({}, i); delete x.optional; delete x.accepted; return x; }) : [];
     G.jobForm(null, Object.assign({ customerId: l.customerId, propertyId: l.propertyId || '', title: ok ? q.title : String(l.asked || '').split('\n')[0].slice(0, 60), items, leadId: l.id },
       ok ? { quoteId: q.id, discount: +q.discount || 0, discountPct: +q.discountPct || 0, notes: q.notes } : {})); };
@@ -267,16 +274,17 @@
   G.leadJobSaved = j => { const l = G.get('leads', j.leadId); if (l && !l.jobId) l.jobId = j.id; };
 
   // The owner's Delete (Remove for good, point 3): asks once, says plainly it cannot be undone; nothing parked in Deleted items.
-  G.act('leadDelete', async d => { const l = L(d); if (!l || !G.can('forGood')) return;
+  G.act('leadDelete', async d => { const l = L(d); if (!l || !G.can('forGood') || !(await G.unlockSpace('Deleting a lead for good'))) return;
     if (!(await G.confirm(`Delete ${nameOf(l)}’s lead for good? It is deleted for good — with its conversation and pictures — and cannot be undone.`, 'Delete for good'))) return;
-    G.leadRemoveForGood(l.id); G.save(); G.toast('Lead deleted for good'); G.go('#/leads'); });
+    if (!(await G.forGoodCode('Deleting a lead for good'))) return;
+    G.leadRemoveForGood(l.id); G.save(); await G.flush(); G.toast('Lead deleted for good'); G.go('#/leads'); G.forGoodSend(); });
 
   // ---------- settings: Leads ----------
   V.leadset = {
     title: 'Leads settings', tab: 'more',
     render() {
       const s = S(), lst = (name, arr, ph) => `<label class="fld"><span>${name}</span><textarea name="${ph}" rows="5">${h((arr || []).join('\n'))}</textarea></label>`;
-      return `<form id="leadSetForm" class="card">
+      return `<form id="leadSetForm" class="card" data-keep>
         <label class="checkline"><input type="checkbox" name="leadPhotos" ${s.leadPhotos !== false ? 'checked' : ''}> Collect pictures on leads</label>
         <p class="small muted">Off: no pictures are added to leads, by hand or by the lead feed. Pictures already on a lead stay.</p>
         ${G.fld('Reply to a new lead within (hours; empty = no reminder)', 'leadReplyHours', s.leadReplyHours || '', 'number', 'min="1" max="720" step="1" inputmode="numeric"')}
@@ -292,6 +300,6 @@
         const hrs = +fd.get('leadReplyHours'); if (hrs > 0) s.leadReplyHours = Math.round(hrs); else delete s.leadReplyHours;
         s.leadSources = lines('leadSources'); s.leadLostReasons = lines('leadLostReasons'); s.leadFactLabels = lines('leadFactLabels');
         if (!s.leadLostReasons.length) delete s.leadLostReasons;
-        G.save(); G.toast('Saved'); G.render(); }; }
+        G.save(); G.render(); G.saved(G.$('#leadSetForm')); }; }
   };
 })(window.G);

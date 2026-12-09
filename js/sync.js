@@ -16,8 +16,11 @@
   const DATA_COLS = ['customers', 'properties', 'services', 'quotes', 'jobs', 'visits', 'invoices', 'payments', 'expenses', 'notes', 'timesheets', 'pastInvoices'];
   G.hasBusinessData = () => DATA_COLS.some(c => G.all(c).length);
   const businessSettings = () => JSON.parse(JSON.stringify(G.db().settings));   // forwarding phone keys are not enumerable: never included
-  let running = null, timer = null;
-  G.syncSoon = ms => { if (!G.syncOn()) return; clearTimeout(timer); timer = setTimeout(() => { G.syncNow().catch(() => {}); }, ms || 20000); };
+  let running = null, timer = null, due = 0;
+  // A sync asked for sooner is never put off by a later, slower ask (item 46: a new invoice's "sync in 1.5 s" for its number
+  // was pushed back to 20 s by the save that followed it, so the open invoice showed "Ready to issue" until then).
+  G.syncSoon = ms => { if (!G.syncOn()) return; const at = Date.now() + (ms || 20000); if (timer && due <= at) return;
+    clearTimeout(timer); due = at; timer = setTimeout(() => { timer = null; due = 0; G.syncNow().catch(() => {}); }, ms || 20000); };
   G.syncNow = () => { if (running) return running; running = run().finally(() => { running = null; }); return running; };
 
   // ---- Step 3 build 8: the person on this phone ----
@@ -344,7 +347,7 @@
   G.refusedText = (list, dropped) => {
     const pays = list.filter(x => x.col === 'payments' && /allocation/.test(x.why || ''));
     if (pays.length && pays.length === list.length) return `${pays.length === 1 ? 'A payment' : pays.length + ' payments'} deleted here ${pays.length === 1 ? 'is' : 'are'} back: the server holds money on invoices for ${pays.length === 1 ? 'it' : 'them'} that this phone had not seen. Check and delete again if still wrong.`;
-    const whys = [...new Set(list.map(x => `${COLNAME[x.col] || x.col}: ${x.why || 'a rule on the server'}`))];
+    const whys = [...new Set(list.map(x => `${COLNAME[x.col] || x.col}: ${String(x.why || 'a rule on the server').replace(/^fresh code needed: /, '')}`))];
     return `The server did not take ${list.length} change${list.length > 1 ? 's' : ''} (${whys.slice(0, 3).join('; ')}${whys.length > 3 ? '; …' : ''}).`
       + (dropped.length ? ` ${dropped.length === 1 ? 'One new record was' : dropped.length + ' new records were'} taken off this phone, as the server does not hold ${dropped.length === 1 ? 'it' : 'them'}.` : '')
       + (dropped.length < list.length ? ' The server’s copy is back on this phone.' : '');

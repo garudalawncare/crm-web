@@ -14,7 +14,7 @@
       if (f === 'owing') list = list.filter(c => G.customerBalance(c.id) > 0);
       if (f === 'prospect') list = list.filter(c => c.prospect);
       if (f === 'active') list = list.filter(c => !c.prospect);
-      if (q) list = list.filter(c => [c.name, c.company, c.phone, c.phone2, G.phoneFmt(c.phone), G.phoneFmt(c.phone2), c.email, c.billingAddress, (c.tags || []).join(' '), G.propsOf(c.id).map(p => p.address).join(' ')].join(' ').toLowerCase().includes(q));
+      if (q) list = list.filter(c => [G.customerSearchText(c), G.phoneFmt(c.phone), G.phoneFmt(c.phone2)].join(' ').toLowerCase().includes(q));
       list.sort((a, b) => a.name.localeCompare(b.name));
       const chips = [['active', 'Customers'], ['prospect', 'Prospects'], ['owing', 'Owe money'], ['archived', 'Inactive']];
       return `<input class="search" data-search="cust" placeholder="Search name, phone, address, tag…" value="${h(G.state.q.cust || '')}">
@@ -70,27 +70,33 @@
     G.all('quotes').filter(q => q.customerId === cid).forEach(q => ev.push({ cat: 'jobs', d: q.created || '', t: q.createdAt || 0, step: 0, i: '📄', title: `Quote ${G.docNo(q)} ${q.title ? '— ' + q.title : ''}`, sub: `${money(G.calcDoc(q).total)} · ${G.quoteStatus(q)}`, attr: `href="#/quote/${q.id}"` }));
     const jobs = G.all('jobs').filter(j => j.customerId === cid);
     jobs.forEach(j => ev.push({ cat: 'jobs', d: j.created || '', t: j.createdAt || 0, step: 1, i: '🔧', title: `Job ${G.jobNo(j)} created — ${j.title}`, sub: G.ruleText(j.rule), attr: `href="#/job/${j.id}"` }));
-    G.all('visits').filter(v => v.status === 'done' && jobs.some(j => j.id === v.jobId)).forEach(v => { const j = G.get('jobs', v.jobId); ev.push({ cat: 'jobs', d: v.completedAt || v.date, t: v.doneAt || 0, step: 2, i: '✅', title: `Visit completed — ${j.title}`, sub: v.notes || '', attr: `href="#/job/${j.id}"` }); });
+    // Items 17–18 (7 Dec): a finished visit is dated by the visit's own day (not the day Complete was tapped); a skipped
+    // visit enters the history too.
+    G.all('visits').filter(v => v.status === 'done' && jobs.some(j => j.id === v.jobId)).forEach(v => { const j = G.get('jobs', v.jobId); ev.push({ cat: 'jobs', d: v.date, t: v.doneAt || 0, step: 2, i: '✅', title: `Visit completed — ${j.title}`, sub: v.notes || '', attr: `href="#/visit/${v.id}"` }); });
+    G.all('visits').filter(v => v.status === 'skipped' && jobs.some(j => j.id === v.jobId)).forEach(v => { const j = G.get('jobs', v.jobId); ev.push({ cat: 'jobs', d: v.date, t: v.skippedAt || 0, step: 2, i: '⏭', title: `Visit skipped — ${j.title}`, sub: v.notes || '', attr: `href="#/visit/${v.id}"` }); });
     G.all('invoices').filter(i => i.customerId === cid).forEach(i => ev.push({ cat: 'money', d: i.issued || '', t: i.createdAt || 0, step: 3, i: '🧾', title: i.num ? `Invoice ${G.docNo(i)} issued` : 'Draft invoice', sub: `${money(G.calcDoc(i).total)} · ${G.invStatus(i)}`, attr: `href="#/invoice/${i.id}"` }));
     moneyEvents(cid).forEach(e => ev.push(Object.assign({ cat: 'money' }, e)));
     G.all('pastInvoices').filter(p => p.customerId === cid).forEach(p => ev.push({ cat: 'money', d: p.date || '', t: 0, step: 3, i: '📦', title: `Past season invoice${p.num ? ' #' + p.num : ''} · ${money(p.total)}`, sub: `${p.status} · from your old app`, attr: '' }));
     return ev;
   }
 
-  const evRow = e => { const tm = timeOf(e), meta = [G.fmtDateY(e.d) + (tm ? ' ' + tm : ''), e.sub].filter(Boolean).join(' · ');
+  const evRow = (e, o) => { const tm = o && o.noTime ? '' : timeOf(e), meta = [G.fmtDateY(e.d) + (tm ? ' ' + tm : ''), e.sub].filter(Boolean).join(' · ');
     return `<a class="row${e.note ? ' note-row' : ''}${e.kind === 'use' ? ' use-row' : ''}" ${e.attr || ''}><div class="avatar sm">${e.i}</div><div class="main"><b class="wrap">${h(e.title)}</b><small>${h(meta)}</small></div>${e.note ? '<span class="muted small">Edit</span>' : ''}</a>`; };
 
-  // Next visit for the summary: the soonest date of any active job; while a job is active it is
-  // never blank (an overdue visit or "not scheduled" shows instead).
-  function nextVisitText(jobs) {
-    const ns = jobs.map(G.jobNext).filter(Boolean);
-    if (!ns.length) return '—';
-    const up = ns.filter(n => n.date && !n.overdue).sort((a, b) => a.date.localeCompare(b.date))[0];
-    if (up) return G.fmtShort(up.date);
-    const late = ns.filter(n => n.overdue).sort((a, b) => a.date.localeCompare(b.date))[0];
-    if (late) return 'Overdue · ' + G.fmtShort(late.date);
-    return ns.every(n => n.paused) ? 'Paused' : 'Not scheduled';
-  }
+  // Upcoming visits (owner, 7 Dec — points 4 and 5): the next 5 by count; with more than one property they group under
+  // each property's address, shown once; a row shows the date and the service. A paused job has no visits, so each one
+  // gets its own "Job paused" line here, opening the job.
+  const upcomingBlock = (upcoming, jobs, props) => {
+    const next5 = upcoming.slice(0, 5), paused = jobs.filter(j => j.status === 'active' && j.rule && j.rule.paused);
+    if (!next5.length && !paused.length) return '';
+    const many = props.length > 1, pid = v => (G.get('jobs', v.jobId) || {}).propertyId || '', addr = p => G.shortAddr((G.property(p) || {}).address || '');
+    const rows = !next5.length ? '' : !many ? G.visitRows(next5, { cust: true })
+      : [...new Set(next5.map(pid))].map(p => `<div class="small muted pad-l prop-h">📍 ${h(addr(p) || 'No property')}</div>${G.visitRows(next5.filter(v => pid(v) === p), { cust: true })}`).join('');
+    const pz = paused.map(j => `<a class="row paused-line" href="#/job/${j.id}"><div class="avatar sm">⏸</div><div class="main"><b>Job paused</b><small>${h([j.title || 'Job', many ? addr(j.propertyId) : ''].filter(Boolean).join(' · '))}</small></div><span class="muted">›</span></a>`).join('');
+    return `<div class="section-h"><h2>Upcoming visits</h2></div>${rows}${pz ? `<div class="list">${pz}</div>` : ''}`;
+  };
+  // Billing address (owner, 7 Dec): not repeated when it is the property's address.
+  const sameAsProperty = (a, props) => !!a && props.some(p => String(p.address || '').trim().toLowerCase() === String(a).trim().toLowerCase());
 
   // Past seasons loaded from the old app: listed under the real invoices, read-only.
   const pastList = (cid, html) => { const ps = G.all('pastInvoices').filter(p => p.customerId === cid).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
@@ -175,52 +181,45 @@
       const upcoming = visits.filter(v => v.status === 'scheduled' && v.date >= G.today()).sort((a, b) => a.date.localeCompare(b.date));
       const photos = visits.flatMap(v => (v.photos || []).map(p => Object.assign({ date: v.date }, p))).sort((a, b) => b.date.localeCompare(a.date));
       const money_ = moneyEvents(id);
-      const nextTxt = nextVisitText(jobs);
       // Tab names only, no counts (owner, 24 Nov — N16). Jobs are in Info under each address (N18).
       const tabs = [['overview', 'Info'], ['invoices', 'Invoices'], ['payments', 'Payments'], ['photos', 'Photos'], ['history', 'Notes & history'], ['quotes', 'Quotes']];
       let body = '';
       if (tab === 'overview') {
-        body = `${!G.show('custStats') ? '' : `<div class="stats">
-            <div class="stat ${bal > 0 ? 'warn' : ''}"><b>${money(bal)}</b><span>Balance owing</span></div>
-            <div class="stat"><b>${money(G.customerLifetime(id))}</b><span>Total paid (lifetime)</span></div>
-            <div class="stat"><b>${jobs.filter(j => j.status === 'active').length}</b><span>Active jobs</span></div>
-            <div class="stat"><b>${h(nextTxt)}</b><span>Next visit</span></div></div>`}
-          ${c.notes ? `<div class="note">${h(c.notes)}</div>` : ''}
+        body = `${c.notes ? `<div class="note">${h(c.notes)}</div>` : ''}
           ${c.jobInstructions ? `<div class="note"><b>Job instructions:</b> ${h(c.jobInstructions)}</div>` : ''}
-          ${G.show('custUpcoming') && upcoming.length ? `<div class="section-h"><h2>Upcoming visits</h2></div>${G.visitRows(upcoming.slice(0, 5), { date: true, title: true })}` : ''}
-          ${G.show('custUnpaid') && invs.filter(G.isOpenInv).length ? `<div class="section-h"><h2>Unpaid invoices</h2></div>${G.invoiceRows(invs.filter(G.isOpenInv))}` : ''}
+          ${G.show('custUpcoming') ? upcomingBlock(upcoming, jobs, props) : ''}
           ${heldRows(id)}
           ${!G.show('custDetails') ? '' : `<div class="section-h"><h2>Details</h2><a href="#" data-act="editCustomer" data-id="${id}">Edit</a></div>
-          <dl class="kv card">${[['Phone', phoneShow(c.phone)], ['Mobile', phoneShow(c.phone2)], ['Email', c.email], ['Business', c.company], ['Billing address', c.billingAddress], ['Payment terms', G.termLabel(G.custTerm(id))], ['Discount', c.discountPct ? c.discountPct + '%' : ''], ['Send invoices by', (G.DELIVERY.find(x => x[0] === c.delivery) || [])[1] || ''], ['Source', c.source], ['Referred by', c.referredBy], ['Customer since', G.fmtDateY(c.created)], ['Tags', (c.tags || []).join(', ')]]
+          <dl class="kv card">${[['Phone', phoneShow(c.phone)], ['Mobile', phoneShow(c.phone2)], ['Email', c.email], ['Business', c.company], ['Billing address', sameAsProperty(c.billingAddress, props) ? '' : c.billingAddress], ['Payment terms', G.termLabel(G.custTerm(id))], ['Discount', c.discountPct ? c.discountPct + '%' : ''], ['Send invoices by', (G.DELIVERY.find(x => x[0] === c.delivery) || [])[1] || ''], ['Source', c.source], ['Referred by', c.referredBy], ['Customer since', G.fmtDateY(c.created)], ['Tags', (c.tags || []).join(', ')]]
             .concat(G.customFieldsPairs('customer', c)).filter(x => x[1]).map(([k, v]) => `<dt>${h(k)}</dt><dd${/⚠/.test(v) ? ' class="red-t"' : ''}>${h(v)}</dd>`).join('')}</dl>`}
           <div class="section-h"><h2>${props.length > 1 ? `Properties · ${props.length}` : 'Property'}</h2><a href="#" data-act="newProperty" data-cid="${id}">+ Add property</a></div>
           ${props.length ? `<div class="list prop-card">${props.map(p => propRow(p) + workLines(jobs.filter(j => j.status === 'active' && j.propertyId === p.id))).join('')}</div>` : `<div class="card"><p class="small muted">No property yet.</p><button class="btn alt block" data-act="newProperty" data-cid="${id}">+ Add property</button></div>`}
           ${(() => { const loose = jobs.filter(j => j.status === 'active' && !props.some(p => p.id === j.propertyId)); return loose.length ? `<div class="section-h"><h2>Other work</h2></div><div class="list">${workLines(loose)}</div>` : ''; })()}
-          ${(() => { const past = jobs.filter(j => j.status !== 'active').sort((a, b) => (b.created || '').localeCompare(a.created || '')); return past.length ? `<details class="card past-jobs"><summary><b>Past jobs</b> <span class="small muted">finished and cancelled</span></summary>${G.jobRows(past)}</details>` : ''; })()}`;
+          ${(() => { const past = jobs.filter(j => j.status !== 'active').sort((a, b) => (b.created || '').localeCompare(a.created || '')); return past.length ? `<details class="card past-jobs"><summary><b>Past jobs</b> <span class="small muted">finished and cancelled</span></summary>${G.jobRows(past, { cust: true })}</details>` : ''; })()}`;
       } else if (tab === 'jobs') {
         // Last thing done on each job: created, or a visit completed.
         const last = j => G.jobVisits(j.id).filter(v => v.status === 'done').map(v => ({ d: v.completedAt || v.date, t: v.doneAt || 0, step: 2 }))
           .concat([{ d: j.created || '', t: j.createdAt || 0, step: 1 }]).sort(newestFirst)[0];
         body = (jobs.length ? G.jobRows(jobs.map(j => ({ j, k: last(j) })).sort((a, b) => newestFirst(a.k, b.k)).map(x => x.j)) : G.empty('No jobs.')) + `<button class="btn alt block" data-act="newJob" data-cid="${id}">+ New job</button>`;
       }
-      else if (tab === 'quotes') body = (quotes.length ? G.quoteRows(quotes.sort((a, b) => newestFirst({ d: a.created || '', t: a.createdAt }, { d: b.created || '', t: b.createdAt }))) : G.empty('No quotes.')) + `<button class="btn alt block" data-act="newQuote" data-cid="${id}">+ New quote</button>`;
-      else if (tab === 'invoices') body = pastList(id, (invs.length ? G.invoiceRows(invs.sort((a, b) => newestFirst({ d: a.issued || '', t: a.createdAt }, { d: b.issued || '', t: b.createdAt }) || b.num - a.num)) : G.empty('No invoices.')) + `<button class="btn alt block" data-act="newInvoice" data-cid="${id}">+ New invoice</button>`);
-      else if (tab === 'payments') body = (money_.length ? `<div class="list">${money_.sort(newestFirst).map(evRow).join('')}</div>` : G.empty('No payments.'))
+      else if (tab === 'quotes') body = (quotes.length ? G.quoteRows(quotes.sort((a, b) => newestFirst({ d: a.created || '', t: a.createdAt }, { d: b.created || '', t: b.createdAt })), { cust: true }) : G.empty('No quotes.')) + `<button class="btn alt block" data-act="newQuote" data-cid="${id}">+ New quote</button>`;
+      else if (tab === 'invoices') body = pastList(id, (invs.length ? G.invoiceRows(invs.sort((a, b) => newestFirst({ d: a.issued || '', t: a.createdAt }, { d: b.issued || '', t: b.createdAt }) || b.num - a.num), { cust: true }) : G.empty('No invoices.')) + `<button class="btn alt block" data-act="newInvoice" data-cid="${id}">+ New invoice</button>`);
+      else if (tab === 'payments') body = (money_.length ? `<div class="list">${money_.sort(newestFirst).map(e => evRow(e, { noTime: true })).join('')}</div>` : G.empty('No payments.'))
         + `<div class="actions"><button class="btn alt" data-act="custPayment" data-id="${id}">+ Record payment</button>${refundable(id) ? `<button class="btn alt" data-act="refundNew" data-id="${id}">↩ Refund</button>` : ''}</div>`;
       else if (tab === 'photos') body = photos.length ? `<div class="photos card">${photos.map(p => `<figure><img data-photo="${p.id}" data-act="viewPhoto" data-id="${p.id}" alt=""><figcaption>${h(p.tag !== 'general' ? p.tag : '')} ${h(G.fmtShort(p.date))}</figcaption></figure>`).join('')}</div>` : G.empty('No photos yet. Add before/after photos when you complete a visit.');
       else if (tab === 'history') body = timeline(id);
 
       return `<div class="card head-card">
           <div class="head-row"><div class="avatar lg">${h(G.initials(c.name))}</div>
-          <div class="grow"><h2>${h(c.name)}</h2><div class="small muted">${h(c.company || '')} ${c.prospect ? badge('prospect') : ''} ${(c.tags || []).map(t => `<span class="badge">${h(t)}</span>`).join(' ')} ${c.archived ? badge('archived') : ''}</div></div>
+          <div class="grow"><h2>${h(c.name)}</h2>${(c.tags || []).length ? `<div class="head-tags">${c.tags.map(t => `<span class="badge">${h(t)}</span>`).join('')}</div>` : ''}${(a => a ? `<div class="small head-addr">${h(a)}${props.length > 1 ? ` <span class="muted">+ ${G.nOf(props.length - 1, 'more property', 'more properties')}</span>` : ''}</div>` : '')((props[0] || {}).address || c.billingAddress)}<div class="small muted">${h(c.company || '')} ${c.prospect ? badge('prospect') : ''} ${c.archived ? badge('archived') : ''}</div></div>
           <button class="icon-btn dark" data-act="customerMenu" data-id="${id}" aria-label="More">⋮</button></div>
           ${G.contactBar(c, (props[0] || {}).address || c.billingAddress, props[0], { fourth: `<a class="ct" href="#" data-act="custPayment" data-id="${id}"><span>💵</span>Payment</a>` })}
           <div class="quick"><button class="btn alt" data-act="newJob" data-cid="${id}">+ Job</button><button class="btn alt" data-act="newQuote" data-cid="${id}">+ Quote</button><button class="btn alt" data-act="newInvoice" data-cid="${id}">+ Invoice</button></div>
         </div>
         <div id="custPinMark"></div>
         <div class="cust-pin">
-          <div class="cust-sum"><b class="cs-name">${h(c.name)}</b>
-            <div class="cs-figs"><span><small>Balance owing</small><b class="${bal > 0 ? 'red-t' : ''}">${money(bal)}</b></span><span><small>Credit available</small><b>${money(credit)}</b>${credit > 0 ? `<a href="#" class="cs-link" data-act="refundNew" data-id="${id}">↩ Refund</a>` : ''}</span><span><small>Next visit</small><b>${h(nextTxt)}</b></span></div></div>
+          <div class="cust-sum">
+            <div class="cs-figs"><span><small>Balance owing</small><b class="${bal > 0 ? 'red-t' : ''}">${money(bal)}</b></span><span><small>Credit available</small><b>${money(credit)}</b>${credit > 0 ? `<a href="#" class="cs-link" data-act="refundNew" data-id="${id}">↩ Refund</a>` : ''}</span><span><small>Total paid (lifetime)</small><b>${money(G.customerLifetime(id))}</b></span></div></div>
           <div class="tabs" id="custTabs">${tabs.map(([k, t]) => `<button class="${k === tab ? 'on' : ''}" data-act="custTab" data-val="${k}">${t}</button>`).join('')}</div>
         </div>
         <div class="cust-body">${body}</div>`;
@@ -369,7 +368,9 @@
   });
 
   // Payment method as big chips (e-Transfer first — this is Canada).
-  G.methodChips = cur => `<div class="fld"><span>Method</span><div class="chips wrap">${G.PAY_METHODS.map(m => `<label class="chip-radio"><input type="radio" name="method" value="${h(m)}" ${m === cur ? 'checked' : ''}><span>${h(m)}</span></label>`).join('')}</div></div>`;
+  // Only the methods the business takes (Settings); the first is chosen unless the one asked for is among them.
+  G.methodChips = cur => { const list = G.payMethods(), pick = list.includes(cur) ? cur : list[0];
+    return `<div class="fld"><span>Method</span><div class="chips wrap">${list.map(m => `<label class="chip-radio"><input type="radio" name="method" value="${h(m)}" ${m === pick ? 'checked' : ''}><span>${h(m)}</span></label>`).join('')}</div></div>`; };
 
   // Record a payment for a customer: oldest invoices first, anything extra kept as credit.
   G.act('custPayment', d => {
@@ -407,11 +408,12 @@
         G.all('jobs').filter(j => j.propertyId === p.id && j.status === 'active' && j.billing === 'per_visit' && j.rule && j.rule.freq !== 'none')
           .forEach(j => { const it = j.items.find(i => /mow|cut|grass/i.test(i.desc)); if (it) it.price = +p.pricePerCut; });
       };
-      root.querySelectorAll('.price-in').forEach(inp => inp.onchange = () => { const p = G.property(inp.dataset.pid); p.pricePerCut = +inp.value || 0; syncJobs(p); G.save(); G.toast('Saved'); });
+      root.querySelectorAll('.price-in').forEach(inp => inp.onchange = () => { const p = G.property(inp.dataset.pid); p.pricePerCut = +inp.value || 0; syncJobs(p); G.save(); G.fbField(inp); });
       root.querySelector('#pctForm').onsubmit = e => {
         e.preventDefault();
         const pct = +new FormData(e.target).get('pct') || 0; if (!pct) return;
-        G.undoable(`Prices changed by ${pct}%`, () => G.all('properties').forEach(p => { if (+p.pricePerCut) { p.pricePerCut = Math.round(p.pricePerCut * (1 + pct / 100) * 100) / 100; syncJobs(p); } }));
+        G.undoable(`Prices changed by ${pct}%`, () => G.all('properties').forEach(p => { if (+p.pricePerCut) { p.pricePerCut = Math.round(p.pricePerCut * (1 + pct / 100) * 100) / 100; syncJobs(p); } }))
+          .then(done => { const b = G.$('#pctForm button:not([type=button])'); if (done && b) { b.dataset.fb = 'pct'; G.fb(b, 'ok'); } });
       };
     }
   };
@@ -435,6 +437,8 @@
     cs.forEach(c => { const r = find(c.id); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(c); });
     return [...groups.values()].filter(g => g.length > 1);
   };
+  // Item 58 (7 Dec): a customer in a merge question — the name with an address or phone, so two of the same name differ.
+  const who = c => { const a = (G.propsOf(c.id)[0] || {}).address || c.billingAddress, ph = c.phone || c.phone2; return c.name + (a ? ` (${a})` : ph ? ` (${G.phoneFmt(G.phoneClean(ph))})` : ''); };
   const recordCount = cid => ['jobs', 'quotes', 'invoices', 'payments', 'refunds', 'properties', 'notes'].reduce((a, k) => a + G.all(k).filter(x => x.customerId === cid).length, 0);
   V.duplicates = {
     title: 'Duplicates', tab: 'more',
@@ -452,7 +456,7 @@
     const g = G.findDuplicates()[+d.n]; if (!g) return;
     const keepId = (document.querySelector(`[name=keep${d.n}]:checked`) || {}).value, keep = G.get('customers', keepId);
     const others = g.filter(c => c.id !== keepId);
-    G.undoable(`Merged ${others.length + 1} customers into ${keep.name}`, () => G.mergeCustomers(keep, others), { ask: `Merge ${others.length + 1} customers into ${keep.name}?`, yes: 'Merge' });
+    G.undoable(`Merged ${others.length + 1} customers into ${keep.name}`, () => G.mergeCustomers(keep, others), { ask: `Merge ${others.map(who).join(', ')} into ${who(keep)}?`, yes: 'Merge' });
   });
   // What a customer has on file (for the delete and merge previews).
   G.customerFile = cid => {
@@ -485,13 +489,15 @@
   // payments kept under "Removed customer" for the 6 years tax rules require (see G.eraseCustomer).
   G.askRemoveForGood = async c => {
     if (!G.isOwner()) { G.warn('Only the owner can remove a customer for good.'); return; }
+    if (!(await G.unlockSpace('Remove for good'))) return;   // the locked space (security package)
     const f = G.customerFile(c.id), money = G.hasMoneyRecords(c.id);
     const first = money
       ? `Remove ${c.name} for good? Their name, phone, email, addresses, notes and photos are erased. Their ${fileText({ invoices: f.invoices, payments: f.payments, refunds: f.refunds })} stay, under "Removed customer", for the 6 years tax rules require.`
       : `Remove ${c.name} for good? Everything about them is erased${fileText(f) ? ' (' + fileText(f) + ')' : ''}. Unlike Delete, it is not kept in Deleted items and cannot be put back.`;
     if (!(await G.confirm(first, 'Continue'))) return;
     if (!(await G.confirm(`This cannot be undone. Remove ${c.name} for good?`, 'Remove for good'))) return;
-    G.eraseCustomer(c.id); G.save(); await G.flush(); await G.cleanPhotos();
+    if (!(await G.forGoodCode('Remove for good'))) return;
+    G.eraseCustomer(c.id); G.save(); await G.flush(); await G.cleanPhotos(); G.forGoodSend();
     location.hash = '#/customers';
   };
   // N8: merge any customer into another (same person entered twice).
@@ -517,7 +523,7 @@
     G.openSheet(`<h2>Merge ${h(c.name)} into…</h2><form>${G.customerField('')}<div id="mgPrev" class="small muted"></div>
       <p class="small muted">Everything of ${h(c.name)} (${h(fileText(G.customerFile(c.id)) || 'nothing on file')}) moves to the customer you pick, and ${h(c.name)} is removed. Phone, email and notes fill in where the other one has none.</p>${G.formEnd('Merge')}</form>`, fd => {
       const keep = G.get('customers', fd.get('customerId')); if (!keep || keep.id === c.id) { G.warn('Choose the other customer — the one to keep'); return false; }
-      G.undoable(`${c.name} merged into ${keep.name}`, () => G.mergeCustomers(keep, [c]), { ask: `Merge ${c.name} into ${keep.name}? This can't be undone.`, yes: 'Merge' });
+      G.undoable(`${c.name} merged into ${keep.name}`, () => G.mergeCustomers(keep, [c]), { ask: `Merge ${who(c)} into ${who(keep)}? Undo is in Deleted items.`, yes: 'Merge' });
     });
     G.wireCustomerField(G.$('#sheet'));
   };

@@ -63,9 +63,10 @@
       const tag = (opt.money === 'unpaid' && st === 'unpaid' ? '<span class="pay-ic unpaid" title="Not paid yet" aria-label="Not paid yet">$</span>' : '')
         + (G.show('rowTags') && v.status !== 'scheduled' && v.status !== 'done' ? badge(v.status) : '');
       // Address first (street and city), then the job — both can be turned off in Settings → Display.
-      const sub = (opt.job ? [v.notes || (v.moved && v.slot !== v.date ? 'Moved from ' + G.fmtShort(v.slot) : '')]
+      const sub = (opt.cust ? [j.title || 'Visit'] : opt.job ? [v.notes || (v.moved && v.slot !== v.date ? 'Moved from ' + G.fmtShort(v.slot) : '')]
         : [opt.date ? fmtDate(v.date) : '', G.show('rowTime') ? fmtTime(v.time) : '', G.show('rowAddress') ? G.shortAddr(addr) : '', opt.title || !G.show('rowJob') ? '' : j.title]).filter(Boolean).join(' · ');
-      const head = opt.job ? [fmtDate(v.date), fmtTime(v.time)].filter(Boolean).join(' · ') : opt.title ? (j.title || c.name) : c.name;
+      // opt.cust: a row on the customer's own page — the date and the service, no name, no address (owner, 7 Dec).
+      const head = opt.job || opt.cust ? [fmtDate(v.date), fmtTime(v.time)].filter(Boolean).join(' · ') : opt.title ? (j.title || c.name) : c.name;
       const changed = (v.items || (v.extras || []).length) ? ` <span class="small gold-t">${money(G.visitValue(v))}</span>` : '';
       const num = (opt.from || 0) + n + 1;
       return `<div class="row visit-row st-${st} ${v.status === 'done' ? 'row-done' : ''} ${opt.swipe ? 'swipe-row' + (opt.swipe === 'right' ? ' swipe-right-only' : '') : ''}" data-act="openVisit" data-id="${v.id}" ${opt.drag ? `data-drag-id="${v.id}"` : ''} ${opt.swipe ? `data-swipe="1" data-nav="${h(G.mapUrl(addr, G.property(j.propertyId)))}"` : ''}>
@@ -81,20 +82,20 @@
   // Save a new drive order for a day.
   G.saveOrder = ids => { ids.forEach((id, i) => { const v = G.get('visits', id); if (v) v.order = i; }); G.save(); G.render(); };
   G.wireDrag = root => root.querySelectorAll('.drag-list').forEach(l => G.enableDrag(l, G.saveOrder));
-  G.jobRows = list => `<div class="list">${list.map(j => {
+  G.jobRows = (list, opt = {}) => `<div class="list">${list.map(j => {
     const vs = G.jobVisits(j.id), done = vs.filter(v => v.status === 'done').length;
     const nx = G.jobNext(j), next = nx && nx.date && !nx.overdue ? nx : null;
     const nextT = next ? ' · next ' + h(fmtDate(next.date)) : nx ? ` · <span class="${nx.overdue ? 'red-t' : ''}">next ${h(G.nextText(nx))}</span>` : '';
-    return `<a class="row" href="#/job/${j.id}"><div class="main"><b>${j.priority === 'high' ? '<span class="red-t">⚑</span> ' : ''}${h(G.customer(j.customerId).name)}</b><small>${G.jobNo(j)} ${h(j.title)} · ${h(G.ruleText(j.rule))}${nextT} · ${done} done</small></div>
+    return `<a class="row" href="#/job/${j.id}"><div class="main"><b>${j.priority === 'high' ? '<span class="red-t">⚑</span> ' : ''}${opt.cust ? G.jobNo(j) + ' ' + h(j.title) : h(G.customer(j.customerId).name)}</b><small>${opt.cust ? '' : G.jobNo(j) + ' ' + h(j.title) + ' · '}${h(G.ruleText(j.rule))}${nextT} · ${done} done</small></div>
       <div class="right">${G.jobReadyToInvoice(j) ? '<span class="badge b-ready">to invoice</span><br>' : ''}${badge(j.rule && j.rule.paused && j.status === 'active' ? 'paused' : j.status)}</div></a>`;
   }).join('')}</div>`;
-  G.quoteRows = list => `<div class="list">${list.map(q => `<a class="row" href="#/quote/${q.id}"><div class="main"><b>${G.docNo(q)} · ${h(G.customer(q.customerId).name)}</b><small>${h(q.title || '')} · ${h(fmtDate(q.created))}</small></div>
+  G.quoteRows = (list, opt = {}) => `<div class="list">${list.map(q => `<a class="row" href="#/quote/${q.id}"><div class="main"><b>${G.docNo(q)}${opt.cust ? '' : ' · ' + h(G.customer(q.customerId).name)}</b><small>${h(q.title || '')} · ${h(fmtDate(q.created))}</small></div>
     <div class="right"><div class="amt">${money(G.calcDoc(q).total)}</div>${badge(G.quoteStatus(q))}</div></a>`).join('')}</div>`;
   G.docItems = function (doc, extraRows = '') {
     const t = G.calcDoc(doc), S = G.db().settings;
     return `<div class="card"><table class="items"><thead><tr><th>Item</th><th class="n qp">Qty</th><th class="n qp">Price</th><th class="n">Total</th></tr></thead><tbody>
-      ${doc.items.map(i => `<tr class="${i.optional && !i.accepted ? 'opt' : ''}"><td class="d" data-meta="${h(i.qty)} × ${money(i.price)}">${i.optional ? `<span class="badge b-optional">${i.accepted ? 'added' : 'optional'}</span> ` : ''}${h(i.desc)}${i.date ? `<br><span class="small muted">${h(G.fmtShort(i.date))}${i.where ? ' · ' + h(i.where) : ''}</span>` : ''}${i.taxable === false ? ' <span class="small muted">(no tax)</span>' : ''}</td><td class="n qp">${h(i.qty)}</td><td class="n qp">${money(i.price)}</td><td class="n">${money(i.qty * i.price)}</td></tr>`).join('')}</tbody></table>
-      <div class="totals"><div><span>Subtotal</span><span>${money(t.sub)}</span></div>${(t.refund ? t.origDisc : t.disc) ? `<div><span>Discount${doc.discountPct ? ' ' + h(doc.discountPct) + '%' : ''}</span><span>−${money(t.refund ? t.origDisc : t.disc)}</span></div>` : ''}
+      ${doc.items.map(i => `<tr class="${[i.optional && !i.accepted ? 'opt' : '', +i.price < 0 ? 'neg' : ''].join(' ').trim()}"><td class="d" data-meta="${h(i.qty)} × ${money(i.price)}">${i.optional ? `<span class="badge b-optional">${i.accepted ? 'added' : 'optional'}</span> ` : ''}${h(i.desc)}${i.date ? `<br><span class="small muted">${h(G.fmtShort(i.date))}${i.where ? ' · ' + h(i.where) : ''}</span>` : ''}${i.taxable === false ? ' <span class="small muted">(no tax)</span>' : ''}</td><td class="n qp">${h(i.qty)}</td><td class="n qp">${money(i.price)}</td><td class="n">${money(i.qty * i.price)}</td></tr>`).join('')}</tbody></table>
+      <div class="totals">${G.showSubtotal(doc, t) ? `<div><span>Subtotal</span><span>${money(t.sub)}</span></div>` : ''}${(t.refund ? t.origDisc : t.disc) ? `<div><span>Discount${doc.discountPct ? ' ' + h(doc.discountPct) + '%' : ''}</span><span>−${money(t.refund ? t.origDisc : t.disc)}</span></div>` : ''}
       ${(tr => tr ? `<div><span>${h(tr[0])}</span><span>${money(tr[1])}</span></div>` : '')(G.taxRow(t))}${t.refund
         ? `<div><span>Total</span><span>${money(t.origTotal)}</span></div><div class="refund-line"><span>Refund (incl. ${h(G.taxName())})</span><span>−${money(t.refund)}</span></div><div class="grand"><span>Total after refund</span><span>${money(t.total)}</span></div>`
         : `<div class="grand"><span>Total</span><span>${money(t.total)}</span></div>`}${extraRows}</div></div>`;
@@ -107,8 +108,10 @@
       const f = G.state.filter.quote || 'open';
       const list = G.all('quotes').filter(q => { const s = G.quoteStatus(q); return f === 'all' || (f === 'open' ? ['draft', 'sent'].includes(s) : s === f); }).sort((a, b) => b.num - a.num);
       const val = list.reduce((s, q) => s + G.calcDoc(q).total, 0);
-      return G.chips('quote', [['open', 'Open'], ['approved', 'Approved'], ['converted', 'Converted'], ['expired', 'Expired'], ['declined', 'Declined'], ['all', 'All']], f)
-        + `<div class="muted small pad-l">${list.length} quotes · ${money(val)}</div>`
+      const qn = k => { const all0 = G.all('quotes'); const m = k === 'all' ? all0.length : all0.filter(x => k === 'open' ? ['draft', 'sent'].includes(G.quoteStatus(x)) : G.quoteStatus(x) === k).length; return m; };
+      const ql = (k, t) => [k, `${t} (${qn(k)})`];   // item 61 (7 Dec): every chip says how many it holds
+      return G.chips('quote', [ql('open', 'Open'), ql('approved', 'Approved'), ql('converted', 'Converted'), ql('expired', 'Expired'), ql('declined', 'Declined'), ql('all', 'All')], f)
+        + `<div class="muted small pad-l">${G.nOf(list.length, 'quote', 'quotes')} · ${money(val)}</div>`
         + (list.length ? G.quoteRows(list) : G.empty('No quotes here.'))
         + `<button class="btn block" data-act="newQuote">+ New quote</button>`;
     }
@@ -117,10 +120,11 @@
     tab: 'more',
     render(id) {
       const q = G.get('quotes', id); if (!q) return G.notFound();
-      G.setTitle('Quote ' + G.docNo(q));
+      G.setTitle('Quote' + (q.num ? ' #' + q.num : ''));   // items 46–47 (7 Dec): no number-placeholder in the title
       const c = G.customer(q.customerId), t = G.calcDoc(q), job = G.get('jobs', q.jobId), inv = G.get('invoices', q.invoiceId), st = G.quoteStatus(q);
       return `<div class="card">
         <div class="head-row"><div class="grow"><a href="#/customer/${c.id}"><b>${h(c.name)}</b></a><div class="small muted">${h(G.addressOf(q.propertyId, q.customerId))}</div></div>${badge(st)}</div>
+        <div class="small mt"><b>${q.num ? 'Quote #' + q.num : q.numberPending ? 'Quote number: given at the next sync' : 'Draft quote (no number yet)'}</b></div>
         <h3 style="margin:10px 0 0">${h(q.title || 'Quote')}</h3><div class="big">${money(t.total)}</div>
         <div class="small muted">Created ${h(G.fmtDateY(q.created))}${q.validUntil ? ' · valid until ' + h(G.fmtDateY(q.validUntil)) : ''}</div>
         ${q.approvedCopy && q.status !== 'approved' ? `<p class="note mt">Changed on ${h(G.fmtDateY(q.approvedCopy.changedAt))} after the customer approved ${money(q.approvedCopy.total)}${q.approvedCopy.approvedAt ? ' on ' + h(G.fmtDateY(q.approvedCopy.approvedAt)) : ''}. Needs approval again.</p>` : ''}
@@ -197,13 +201,14 @@
   // Approve: if the quote has optional add-ons, ask which ones the customer accepted.
   G.act('approveQuote', d => {
     const q = G.get('quotes', d.id), opts = q.items.map((it, n) => [it, n]).filter(([it]) => it.optional);
-    if (!opts.length) { q.status = 'approved'; G.issueNumber(q, 'quotes'); q.approvedAt = G.today(); q.approvedBy = G.userId(); G.save(); G.render(); return; }
+    if (!opts.length) { q.status = 'approved'; G.issueNumber(q, 'quotes'); q.approvedAt = G.today(); q.approvedBy = G.userId(); G.save(); G.render(); if (q.leadId && G.leadQuoteApproved) G.leadQuoteApproved(q); return; }
     G.openSheet(`<h2>Which optional items did the customer accept?</h2><form>
       ${opts.map(([it, n]) => `<label class="checkline"><input type="checkbox" name="acc" value="${n}" ${it.accepted ? 'checked' : ''}> ${h(it.desc)} · ${money(it.qty * it.price)}</label>`).join('')}
       ${G.formEnd('Mark approved')}</form>`, fd => {
       const acc = fd.getAll('acc').map(Number);
       opts.forEach(([it, n]) => { it.accepted = acc.includes(n); });
       q.status = 'approved'; G.issueNumber(q, 'quotes'); q.approvedAt = G.today(); q.approvedBy = G.userId(); G.save(); G.render(); G.toast(`Approved · total ${money(G.calcDoc(q).total)}`);
+      if (q.leadId && G.leadQuoteApproved) G.leadQuoteApproved(q);
     });
   });
   // Deposit: saved as a customer credit linked to the quote; it is used automatically on the invoice.
@@ -232,7 +237,7 @@
         <label class="fld"><span>Repeat every</span><div class="every-row"><input name="every" type="number" min="1" max="52" value="${h(r.every || 1)}"> <span id="everyUnit">week(s)</span></div></label>
         <div class="fld wk-only"><span>On</span><div class="daypick">${G.WEEKDAYS.map((w, i) => `<label><input type="checkbox" name="days" value="${i}" ${days.includes(i) ? 'checked' : ''}><span>${w.slice(0, 2)}</span></label>`).join('')}</div></div>
         ${G.sel('Ends', 'endMode', r.end ? 'date' : 'never', [['never', 'Never (keeps scheduling 90 days ahead)'], ['date', 'On a date']])}
-        <div class="end-only">${G.fld('Last day', 'end', r.end || G.today().slice(0, 4) + '-11-30', 'date')}</div>
+        <div class="end-only">${G.fld('Last day', 'end', r.end || G.defaultEnd(r.start || G.today()), 'date')}</div>
       </div></div>`;
   };
   G.wireRule = function (root) {
@@ -255,6 +260,9 @@
     });
     sync();
   };
+  // Item 16 (7 Dec): the default last day is Nov 30 of the start's year, or of the next year once that is past.
+  G.defaultEnd = start => { const y = String(start || G.today()).slice(0, 4), e = y + '-11-30'; return e >= (start || G.today()) ? e : (+y + 1) + '-11-30'; };
+  G.ruleProblem = rule => rule.freq !== 'none' && rule.end && rule.end < rule.start ? 'The last day is before the start date — pick a later last day.' : '';
   G.readRule = function (fd) {
     const freq = fd.get('freq');
     const days = fd.getAll('days').map(Number);
@@ -294,7 +302,7 @@
         <div class="head-row"><div class="grow"><a href="#/customer/${c.id}"><b>${h(c.name)}</b></a><div class="small muted">${h(addr)}</div></div>${badge(j.rule && j.rule.paused && j.status === 'active' ? 'paused' : j.status)}</div>
         <h3 style="margin:10px 0 2px">${j.priority === 'high' ? '<span class="red-t">⚑</span> ' : ''}${h(j.title)}</h3>
         <div class="small muted">🔁 ${h([G.ruleText(j.rule), fmtTime(j.rule && j.rule.time)].filter(Boolean).join(' · '))}</div>
-        <div class="small muted">💵 ${h(billText(j))} · ${money(t.total)}${['per_visit', 'monthly'].includes(j.billing) ? ' per visit' : ''}${(S0 => S0.taxFrom > G.today() && +S0.taxRate !== +S0.taxBefore ? ` · ${money(G.calc(j.items, j.discount, j.discountPct, j.discMode, S0.taxRate).total)} from ${h(G.fmtShort(S0.taxFrom))}` : '')(G.db().settings)}</div>
+        <div class="small muted">💵 ${h(billText(j))} · ${money(t.total)}${['per_visit', 'monthly'].includes(j.billing) ? ' per visit' : ''}</div>
         ${G.contactBar(c, addr, prop, { smsBody: G.onMyWayText(c, addr), smsIcon: '🚗', smsLabel: 'On my way', fourth: `<a class="ct" href="#/customer/${c.id}"><span>👤</span>Customer</a>` })}
         ${ready ? `<button class="btn gold block" data-act="invoiceCustomer" data-cid="${c.id}">🧾 Create invoice · ${money(G.calcDoc(G.buildInvoiceFromJobs(c.id, [j])).total)}</button>` : ''}
         <div class="actions">${j.status === 'active' ? `<button class="btn alt" data-act="jobStatus" data-id="${id}" data-val="completed">✓ Complete job</button>` : `<button class="btn alt" data-act="jobStatus" data-id="${id}" data-val="active">Reopen</button>`}
@@ -354,6 +362,7 @@
       const items = G.readItems(form); if (!items.length && fd.get('billing') !== 'none') { G.warn('Add at least one service'); return false; }
       if (G.itemsProblem(items)) { G.warn(G.itemsProblem(items)); return false; }
       if (isNew && fd.get('freq') === 'weekly' && !fd.getAll('days').length) { G.warn('Pick at least one weekday'); return false; }
+      if (isNew && G.ruleProblem(G.readRule(fd))) { G.warn(G.ruleProblem(G.readRule(fd))); return false; }
       Object.assign(j, {
         customerId: fd.get('customerId'), propertyId: fd.get('propertyId'), billing: fd.get('billing'), items, discount: +fd.get('discount') || 0, discountPct: +fd.get('discountPct') || 0,
         title: fd.get('title').trim() || (items[0] || {}).desc || 'Job', notes: fd.get('notes').trim(), priority: fd.get('priority'),
@@ -366,7 +375,7 @@
         const n = G.startJobSchedule(j);
         const q = G.get('quotes', j.quoteId); if (q) { q.status = 'converted'; q.jobId = j.id; }
         if (j.leadId && G.leadJobSaved) G.leadJobSaved(j);   // leads: the job set up for a won lead
-        G.toast(j.rule.freq === 'none' ? `Job scheduled for ${G.fmtShort(j.rule.start)}` : `Recurring job saved · ${n} visits scheduled for the next 90 days`);
+        G.toast(j.rule.freq === 'none' ? `Job scheduled for ${G.fmtShort(j.rule.start)}` : `Recurring job saved · ${G.nOf(n, 'visit', 'visits')} scheduled for the next 90 days`);
       } else G.toast('Job saved');
       delete j.start;
       G.save(); G.go('#/job/' + j.id);
@@ -467,15 +476,16 @@
       G.$('#sheet').querySelectorAll('[name=billing]').forEach(r => r.onchange = () => { G.$('#bHint').textContent = billHint(r.value, isRec(j)); });
     };
     G.$('#jmPush').onclick = () => pushForm(j);
-    if (G.$('#jmPause')) G.$('#jmPause').onclick = () => { G.closeSheet(); G.undoable('Paused — upcoming visits removed', () => G.pauseJob(j), { ask: 'Pause this job? Its upcoming visits are removed.', yes: 'Pause' }); };
+    if (G.$('#jmPause')) G.$('#jmPause').onclick = () => { G.closeSheet(); G.undoable('Paused — upcoming visits removed until you resume', () => G.recordChange({ kind: 'Job paused', label: jobLabel(j) }, () => G.pauseJob(j)), { ask: 'Pause this job? Its upcoming visits are removed; Resume schedule brings them back.', yes: 'Pause' }); };
     if (G.$('#jmResume')) G.$('#jmResume').onclick = () => G.actions.resumeJob({ id: j.id });
     if (G.$('#jmEnd')) G.$('#jmEnd').onclick = () => {
-      G.openSheet(`<h2>End series</h2><form>${G.fld('Last visit date', 'end', G.today(), 'date', 'required')}<p class="small muted">Visits after this date are removed. Completed visits are kept.</p>${G.formEnd('End series')}</form>`, fd => {
-        G.undoable('Series ends ' + G.fmtShort(fd.get('end')), () => G.endSeries(j, fd.get('end')));
+      const lastBooked = (G.jobVisits(j.id).filter(v => v.status === 'scheduled').pop() || {}).date;
+      G.openSheet(`<h2>End series</h2><form>${G.fld('Last visit date', 'end', j.rule.end || lastBooked || G.today(), 'date', 'required')}<p class="small muted">Visits after this date are removed. Completed visits are kept.</p>${G.formEnd('End series')}</form>`, fd => {
+        G.undoable('Series ends ' + G.fmtShort(fd.get('end')), () => G.recordChange({ kind: 'Series ended', label: jobLabel(j) + ' · last visit ' + G.fmtShort(fd.get('end')) }, () => G.endSeries(j, fd.get('end'))));
       });
     };
     G.$('#jmInv').onclick = () => G.invoiceForm(null, { customerId: j.customerId, jobIds: [j.id], items: j.items.map(i => Object.assign({}, i)), discount: j.discount, discountPct: j.discountPct });
-    if (G.$('#jmCancel')) G.$('#jmCancel').onclick = () => { G.closeSheet(); G.undoable('Job cancelled', () => { j.status = 'cancelled'; G.remove('visits', v => v.jobId === j.id && v.status === 'scheduled'); }, { ask: 'Cancel this job? Its upcoming visits are removed.', yes: 'Cancel job' }); };
+    if (G.$('#jmCancel')) G.$('#jmCancel').onclick = () => { G.closeSheet(); G.undoable('Job cancelled', () => G.recordChange({ kind: 'Job cancelled', label: jobLabel(j) }, () => { j.status = 'cancelled'; G.remove('visits', v => v.jobId === j.id && v.status === 'scheduled'); }), { ask: 'Cancel this job? Its upcoming visits are removed.', yes: 'Cancel job' }); };
     G.$('#jmDel').onclick = () => {
       G.closeSheet();
       G.undoable(`Job ${G.jobNo(j)} deleted`, () => {
@@ -486,6 +496,7 @@
       }, { ask: `Delete job ${G.jobNo(j)}?`, yes: 'Delete', trash: { kind: 'Job', label: `${G.jobRef(j)} ${j.title || ''} · ${G.customer(j.customerId).name}` } });
     };
   });
+  const jobLabel = j => `${G.jobRef(j)} · ${j.title || 'Job'} · ${G.customer(j.customerId).name}`;
   G.act('resumeJob', d => {
     const j = G.get('jobs', d.id);
     G.openSheet(`<h2>Resume schedule</h2><form>${G.fld('Start again from', 'from', G.today(), 'date', 'required')}${G.formEnd('Resume')}</form>`, fd => {
@@ -499,7 +510,8 @@
       <p class="small muted">Upcoming visits from this date are rebuilt with the new schedule. Completed visits and history are kept.</p>
       ${G.formEnd('Save schedule')}</form>`, fd => {
       const rule = G.readRule(fd), from = fd.get('from');
-      G.undoable('Schedule updated', () => { if (j.status !== 'active') j.status = 'active'; G.reschedule(j, rule, rule.freq === 'none' ? rule.start : from); });
+      if (G.ruleProblem(rule)) { G.warn(G.ruleProblem(rule)); return false; }
+      G.undoable('Schedule updated', () => G.recordChange({ kind: 'Schedule changed', label: jobLabel(j) }, () => { if (j.status !== 'active') j.status = 'active'; G.reschedule(j, rule, rule.freq === 'none' ? rule.start : from); }));
     });
     G.wireRule(s);
   }
@@ -510,9 +522,14 @@
       ${G.fld('Starting with the visit on', 'from', next.date, 'date', 'required')}
       ${G.sel('Move by', 'days', 7, [[1, '1 day'], [2, '2 days'], [7, '1 week'], [14, '2 weeks'], [21, '3 weeks'], [28, '4 weeks']])}
       <p class="small muted">That visit and every one after it moves later. The repeat rhythm continues from the new dates.</p>
+      ${j.rule && j.rule.freq !== 'none' && j.rule.end ? `<p class="small" id="pushEnd"></p>` : ''}
       ${G.formEnd('Push out')}</form>`, fd => {
       G.undoable('Visits pushed out', () => G.pushOut(j, fd.get('from'), +fd.get('days')));
     });
+    // Owner, 7 Dec (item 15): the series' end moves with the visits, shown before confirming.
+    const pe = G.$('#pushEnd'), daysSel = G.$('#sheet [name=days]');
+    const showEnd = () => { if (pe) pe.textContent = `The series now ends ${G.fmtShort(G.addDays(j.rule.end, +daysSel.value))} (was ${G.fmtShort(j.rule.end)})`; };
+    if (pe && daysSel) { daysSel.onchange = showEnd; showEnd(); }
   }
 
   // ---------- visits ----------
@@ -521,6 +538,20 @@
   // One-tap completion: photos, notes, checklist and time live on the visit page, so Complete just
   // marks it done (logging a running clock) and it shows up under Invoices → To invoice. Undo in the toast.
   G.act('completeVisit', d => G.completeVisit(G.get('visits', d.id)));
+  // Defects and visit actions (owner's nod, 7 Dec): Reschedule only while a visit is scheduled and not on an invoice — a done
+  // visit on the wrong day is reopened first. The band at the top carries the state (owner, 5 Dec: "Completed" and the time,
+  // no tick); the crew's visit screen has the same band.
+  G.canReschedule = v => !!v && v.status === 'scheduled' && !v.invoiceId;
+  G.visitBand = v => {
+    const day = v.date === G.today() ? 'today' : G.fmtShort(v.date);
+    if (v.status === 'done') { const at = +v.doneAt ? new Date(+v.doneAt) : null, t = at ? at.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' }) : '';
+      const when = at && G.iso(at) === G.today() ? t : at ? `${G.fmtShort(G.iso(at))}, ${t}` : G.fmtShort(v.completedAt || v.date);
+      return `<div class="vband vb-done">Completed · ${h(when)}</div>`; }
+    if (v.status === 'skipped') return `<div class="vband vb-skip">Skipped · ${h(day)}</div>`;
+    return `<div class="vband vb-sch">Scheduled · ${h(day)}</div>`;
+  };
+  // The ready visits "Create invoice" takes for a customer (it bundles all of them).
+  G.readyVisitCount = cid => { const jobs = G.all('jobs').filter(j => j.customerId === cid && G.jobReadyToInvoice(j)); return jobs.length ? G.buildInvoiceFromJobs(cid, jobs).visitIds.length : 0; };
   // N17 (owner, 24 Nov): a visit dated after today cannot be done — reschedule it to today first.
   const notYet = v => v && v.status === 'scheduled' && v.date > G.today();
   G.act('futureVisit', d => { const v = G.get('visits', d.id); if (v) G.warn(`This visit is for ${G.fmtDateY(v.date)}. To do it early, reschedule it to today first.`); });
@@ -550,7 +581,7 @@
   G.act('uncompleteVisit', d => {
     const v = G.get('visits', d.id);
     if (v.invoiceId) { G.warn('Already invoiced — open the visit for details'); return; }
-    G.undoable('Visit set back to scheduled', () => { v.status = 'scheduled'; v.completedAt = ''; const j = G.get('jobs', v.jobId); if (j && j.status === 'completed' && G.role() !== 'crew') j.status = 'active'; });
+    G.undoable('Visit reopened', () => { v.status = 'scheduled'; v.completedAt = ''; const j = G.get('jobs', v.jobId); if (j && j.status === 'completed' && G.role() !== 'crew') j.status = 'active'; });
   });
   // Visit page: clean view, Clock in/out, Reschedule, Complete / Skip at the bottom.
   G.act('openVisit', d => { location.hash = '#/visit/' + d.id; });
@@ -627,12 +658,12 @@
       v.photos = v.photos || []; v.checks = v.checks || [];
       G.setTitle('Visit');
       const photoBlock = tag => `<div><small>${tag === 'before' ? 'Before' : 'After'}</small><div class="photos">${v.photos.filter(p => p.tag === tag || (tag === 'after' && p.tag === 'general')).map(p => `<img data-photo="${p.id}" data-act="viewPhoto" data-id="${p.id}" alt="">`).join('')}<button type="button" class="addphoto" data-act="visitPhoto" data-id="${id}" data-tag="${tag}">＋📷</button></div></div>`;
-      return `${G.arrivalBar(id)}<div class="card visit-head">
+      return `${G.arrivalBar(id)}${G.visitBand(v)}<div class="card visit-head">
           <div class="head-row"><div class="grow"><a class="visit-cust" href="#/customer/${c.id}">${j.priority === 'high' ? '<span class="red-t">⚑</span> ' : ''}${h(c.name)}</a>
             <div class="visit-addr wrap">${h(addr || 'No address')}</div></div>
-          <button class="btn alt sm" data-act="reschedule" data-id="${id}">Reschedule</button></div>
+          ${G.canReschedule(v) ? `<button class="btn alt sm" data-act="reschedule" data-id="${id}">Reschedule</button>` : ''}</div>
           <div class="small muted mt">🕒 ${h([fmtDate(v.date), fmtTime(v.time)].filter(Boolean).join(' · '))} · ${h(j.title)}</div>
-          <div class="mt">${badge(v.status)}${v.moved && v.slot && v.slot !== v.date ? ` <span class="small muted">moved from ${h(G.fmtShort(v.slot))}</span>` : ''}${inv ? ` <a class="small" href="#/invoice/${inv.id}">· invoice ${G.docNo(inv)} ${h(G.invStatus(inv))}</a>` : ''}</div>
+          ${v.moved && v.slot && v.slot !== v.date || inv ? `<div class="mt">${v.moved && v.slot && v.slot !== v.date ? `<span class="small muted">moved from ${h(G.fmtShort(v.slot))}</span> ` : ''}${inv ? `<a class="small" href="#/invoice/${inv.id}">invoice ${G.docNo(inv)} ${h(G.invLabel(inv))}</a>` : ''}</div>` : ''}
           <div class="visit-acts">${addr ? `<a class="btn alt sm" href="${G.mapUrl(addr, prop)}" target="_blank" rel="noopener">🧭 Navigate</a>` : ''}${phone ? `<a class="btn alt sm" href="${G.tel(phone)}">📞 Call</a><a class="btn alt sm" href="${G.sms(phone, G.onMyWayText(c, addr))}">🚗 On my way</a>` : ''}</div>
           ${prop && !prop.lat ? `<a href="#" class="small" data-act="gpsHere" data-id="${prop.id}">📍 Save GPS here</a>` : ''}</div>
 
@@ -657,13 +688,14 @@
 
         <p class="center"><a href="#" class="small red-t" data-act="deleteVisit" data-id="${id}">Delete this visit</a></p>
         <div class="bottom-bar">${v.status === 'scheduled'
-          ? `<button class="btn alt" data-act="skipVisit" data-id="${id}">Skip</button>${v.date > G.today() ? `<button class="btn" data-act="reschedule" data-id="${id}">Reschedule to do it early</button>` : `<button class="btn" data-act="completeVisit" data-id="${id}">✓ Complete</button>`}`
-          : v.invoiceId ? `<a class="btn alt" href="#/invoice/${v.invoiceId}">Open invoice</a>` : `<button class="btn alt" data-act="uncompleteVisit" data-id="${id}">Set back to scheduled</button>${G.jobReadyToInvoice(j) ? `<button class="btn gold" data-act="invoiceCustomer" data-cid="${c.id}">🧾 Invoice</button>` : ''}`}</div>`;
+          ? `<button class="btn alt" data-act="skipVisit" data-id="${id}">Skip</button>${v.date > G.today() ? `<button class="btn" data-act="reschedule" data-id="${id}">Reschedule to do it early</button>` : `<button class="btn" data-act="completeVisit" data-id="${id}">Complete</button>`}`
+          : v.invoiceId ? `<a class="btn alt" href="#/invoice/${v.invoiceId}">Open invoice</a>`
+          : `<button class="btn quiet" data-act="uncompleteVisit" data-id="${id}">Reopen</button>${v.status === 'done' && G.jobReadyToInvoice(j) ? (n => `<button class="btn gold" data-act="invoiceCustomer" data-cid="${c.id}">Create invoice${n > 1 ? ` · ${G.nOf(n, 'visit', 'visits')}` : ''}</button>`)(G.readyVisitCount(c.id)) : ''}`}</div>`;
     }
   };
   G.act('clockIn', d => { const v = G.get('visits', d.id); G.startTimer(v); G.arrivalSeen(); G.render(); G.toast('Clocked in ⏱'); G.learnGps(v); });
   G.act('clockOut', () => { const m = G.stopTimer(); G.arrivalSeen(); G.render(); G.toast(`Clocked out · ${G.fmtHours(m)} logged`); });
-  G.act('skipVisit', d => { const v = G.get('visits', d.id); G.undoable('Visit skipped', () => { v.status = 'skipped'; if (G.timerFor(v)) G.db().settings.timer = null; }); });
+  G.act('skipVisit', d => { const v = G.get('visits', d.id); G.undoable('Visit skipped', () => { v.status = 'skipped'; v.skippedAt = Date.now(); if (G.timerFor(v)) G.db().settings.timer = null; }); });
   G.act('deleteVisit', d => {
     const v = G.get('visits', d.id);
     if (v.invoiceId) { G.warn('This visit is on an invoice. Void the invoice first.'); return; }
@@ -681,7 +713,7 @@
   // Pre-replay build: the same sheet for several ticked visits — one shift for all of them; "Also move all following visits"
   // counts and moves, per series, everything scheduled after its earliest ticked visit.
   G.act('reschedule', d => {
-    const vs = (d.ids || [d.id]).map(id => G.get('visits', id)).filter(v => v && (!d.ids || v.status === 'scheduled')).sort((a, b) => a.date.localeCompare(b.date));
+    const vs = (d.ids || [d.id]).map(id => G.get('visits', id)).filter(v => v && G.canReschedule(v)).sort((a, b) => a.date.localeCompare(b.date));
     if (!vs.length) return;
     const v = vs[0], many = vs.length > 1, ticked = new Set(vs.map(x => x.id));
     const jobOf = x => G.get('jobs', x.jobId) || { rule: {} }, recOf = x => { const jj = jobOf(x); return !!(jj.rule && jj.rule.freq !== 'none'); };
@@ -714,7 +746,8 @@
     });
     const dateIn = s.querySelector('[name=date]'), out = s.querySelector('#stDays'), all = s.querySelector('[name=all]'), hint = s.querySelector('#rsHint');
     const sync = () => {
-      const n = dateIn.value ? G.daysBetween(v.date, dateIn.value) : 0, by = `${n > 0 ? '+' : ''}${n} day${Math.abs(n) === 1 ? '' : 's'}`;
+      const okDay = dateIn.value && dateIn.value >= '2000-01-01' && dateIn.value <= '2099-12-31';   // item 19: no count for a year typed out of range
+      const n = okDay ? G.daysBetween(v.date, dateIn.value) : 0, by = `${n > 0 ? '+' : ''}${n} day${Math.abs(n) === 1 ? '' : 's'}`;
       out.textContent = (n > 0 ? '+' : '') + n;
       out.nextElementSibling.textContent = Math.abs(n) === 1 ? 'day' : 'days';
       if (hint) hint.textContent = all.checked
@@ -908,7 +941,9 @@
     const day = G.state.day || G.today(), { route } = routeParts(G.visitsOn(day));
     const done = route.filter(v => v.status !== 'scheduled'), todo = route.filter(v => v.status === 'scheduled');
     const withPt = todo.filter(visitPoint), without = todo.filter(v => !visitPoint(v));
-    if (!withPt.length) { G.warn('These stops have no saved location yet. On each property, pick the address from the suggestions (or tap "Save GPS" there), then try again.'); return; }
+    if (!withPt.length) { G.fb('optimizeRoute:', 'fail', 'Cannot optimize', { why: 'These stops have no saved location yet. On each property, pick the address from the suggestions (or tap "Save GPS" there), then try again.' }); return; }
+    if (G.fbBusyNow('optimizeRoute:')) return;
+    const endBusy = G.fbBusy('optimizeRoute:', 'Optimizing…');   // a real wait (drive times): it takes no second tap
     const E = G.routeEnds();
     let here = null; if ((E.start && E.start.here) || (E.end && E.end.here)) { try { here = await G.here(); } catch (e) { here = null; } }
     let start = E.start && E.start.here ? here : endPoint(E.start);
@@ -934,7 +969,7 @@
       text = `Optimized ${n} · about ${km(kNow)} km in a straight line${before - kNow > 0.05 ? ` (was ${km(before)} km)` : ' — this order was already the shortest'} · not by road: ${G.mapsWhy(why) || 'no road table'}${extra}`;
     }
     G.state.optMsg = { day, text, road: !!tbl };
-    G.save(); G.render();
+    G.save(); G.render(); endBusy('ok');
   });
   G.act('autoRoute', () => G.actions.optimizeRoute({}));   // older button name
   // ---------- where the day starts and ends ----------
@@ -1116,7 +1151,7 @@
   // order, start / end, the map and the Google Maps button. Opened from Schedule › Day and from Today.
   function scheduleDay(day) {
     const vs = G.visitsOn(day), route = routeParts(vs).route, n = route.length, left = route.filter(v => v.status === 'scheduled').length;   // no price in the route line
-    return `${vs.length ? `<button class="route-bar-slim" data-act="openRoute" data-val="${day}">Route · ${n} stop${n === 1 ? '' : 's'} · ${left} left</button>` : ''}
+    return `${vs.length ? `<button class="route-bar-slim" data-act="openRoute" data-val="${day}">Route · ${left ? `${left} left of ${n}` : `all ${n} done`}</button>` : ''}
       ${G.visitRows(G.doneLast(vs), { empty: 'Nothing scheduled this day.', money: 'unpaid' })}`;
   }
   G.act('openRoute', d => { G.state.day = d.val || G.today(); G.go('#/route'); });

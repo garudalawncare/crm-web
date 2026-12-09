@@ -130,6 +130,6 @@
     const safe = s => String(s || '').split(/[^\w]+/).map(w => w ? w[0].toUpperCase() + w.slice(1) : '').join('');
     const fname = `${company ? safe(company) + '_' : ''}${safe(opts.base || opts.title)}${per.from ? `_${per.from}_to_${per.to}` : ''}.xlsx`;
     G._lastXlsx = { name: fname, files };   // for tests
-    return G.saveFile(fname, b64(zip(files)), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', true);
+    return G.saveFile(fname, b64(zip(files)), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', true, { sheets: opts.sheets, meta });
   };
 })(window.G);

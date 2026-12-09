@@ -25,6 +25,8 @@ window.G = window.G || {};
   const h = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const initials = n => (n || '?').trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
   Object.assign(G, { uid, pad, iso, today, parse, addDays, addMonths, daysBetween, dow, r2, money, moneyShort, fmtDate, fmtDateY, fmtShort, fmtTime, h, initials });
+  // Item 54 (7 Dec): a count with its word — "1 visit", "2 visits" (never "1 visits").
+  G.nOf = (n, one, many) => `${n} ${+n === 1 ? one : (many || one + 's')}`;
 
   // ---------- reference lists ----------
   const COLLECTIONS = ['customers', 'properties', 'services', 'quotes', 'jobs', 'visits', 'invoices', 'payments', 'expenses', 'notes', 'timesheets', 'pastInvoices', 'pastImports', 'refunds', 'deleted', 'tombstones', 'allocations', 'leads', 'leadEvents'];   // leads: 019 (js/leads.js)
@@ -52,6 +54,10 @@ window.G = window.G || {};
     'team', 'seenTeamDeletes', 'bizLat', 'bizLng', 'bizAt',
     'avoidTolls', 'road'];   // pre-replay build: the Route's "Avoid toll roads" switch, and each day's road table from Google (kept on this phone only)   // build 8: the team's names from the server, the owner's last look at the team's deletes, the business's map position (each phone looks it up); server + auth: this phone's server address, publishable key and sign-in (step 2 build 2); sync: its sync state (on, pull cursor, what changed here, last synced)
   G.PHONE_KEYS = PHONE_KEYS;
+  // The marks the one-time upgrades leave in the business settings (each upgrade runs while its mark is missing). A copy of
+  // the settings from the server never removes one (applyRemote). A new one-time upgrade adds its mark here.
+  const UPGRADE_MARKS = ['inactiveSwept', 'phonesFixed', 'creditAskSince', 'hstOff20', 'tax7Dec', 'tomb24', 'jobDisc22', 'money24', 'depLink24', 'overpaid22'];
+  G.UPGRADE_MARKS = UPGRADE_MARKS;
   const blankPhone = () => ({ pinHash: '', fsScale: 1, show: {}, mapTiles: true, addrLookup: true, notifyMorning: true, notifyTime: '07:00', notifyOverdue: true,
     notifyQuotes: true, notifyReminders: true, autoBackup: true, lastAutoBackup: '', lastBackupWhere: '' });
   let dev = blankPhone();
@@ -68,6 +74,10 @@ window.G = window.G || {};
   }
   G.EXPENSE_CATS = ['Fuel', 'Equipment', 'Repairs & maintenance', 'Materials & supplies', 'Dump fees', 'Vehicle', 'Insurance', 'Phone & internet', 'Advertising', 'Subcontractors', 'Wages', 'Office', 'Other'];
   G.PAY_METHODS = ['e-Transfer', 'Cash', 'Cheque', 'Credit card', 'Debit', 'PayPal', 'Other'];
+  // The methods this business takes (Settings → "Payment methods you take", owner 5–7 Dec): only these are offered when a
+  // payment is recorded. None chosen yet (books from before, a new business) = every method.
+  G.payMethods = () => { const S = (G.db && G.db().settings) || {}, mine = Array.isArray(S.payMethods) ? G.PAY_METHODS.filter(m => S.payMethods.includes(m)) : [];
+    return mine.length ? mine : G.PAY_METHODS.slice(); };
   G.LEAD_SOURCES = ['', 'Website', 'Google', 'Facebook', 'Instagram', 'Referral', 'Door hanger / flyer', 'Lawn sign', 'Repeat customer', 'Other'];
   G.PROPERTY_TYPES = ['Single family', 'Semi-detached', 'Townhouse', 'Condo', 'Multi-family', 'Commercial', 'Other'];
   G.TERMS = [['receipt', 'Due upon receipt', 0], ['net7', 'Net 7', 7], ['net14', 'Net 14', 14], ['net15', 'Net 15', 15], ['net30', 'Net 30', 30], ['net45', 'Net 45', 45], ['net60', 'Net 60', 60]];
@@ -108,7 +118,7 @@ window.G = window.G || {};
     todayStrip: ['Week strip', 1], todayNums: ["Today's numbers", 1], todayNext: ['Next up card', 1], todayTodo: ['Needs attention', 1],
     todayJobs: ["Today's jobs", 1], todayBilling: ['To invoice', 1], todayOwing: ['Who owes me', 1], todayTomorrow: ['Tomorrow', 1], todayMonth: ['This month', 1],
     rowAddress: ['Address', 1], rowJob: ['Job title', 1], rowTime: ['Time', 1], rowTags: ['Status tags', 1],
-    custStats: ['Summary numbers', 1], custUpcoming: ['Upcoming visits', 1], custUnpaid: ['Unpaid invoices', 1], custDetails: ['Details table', 1],
+    custUpcoming: ['Upcoming visits', 1], custDetails: ['Details table', 1],   // the stats block and Unpaid invoices left the customer page (owner, 7 Dec)
     routeMap: ['Map', 1]
   };
   G.show = k => { const v = ((db.settings || {}).show || {})[k]; return v == null ? !!(G.SHOW[k] || [])[1] : !!v; };
@@ -277,6 +287,15 @@ window.G = window.G || {};
       ['invoices', 'quotes', 'jobs'].forEach(col => db[col].forEach(x => { if (x.taxRate == null) x.taxRate = was; }));
       db.settings.taxRate = 0; db.settings.hstOff20 = '2026-11-20';
     }
+    // The tax model of 7 Dec 2026 (owner): a switch and a rate, no dates. A change waiting for a later "Charge from" day
+    // keeps today's rate in force: a rate before it above 0 becomes the rate; none before it leaves the switch off with
+    // the new rate kept for when it is turned on. The start day, the rate before and the Tax change list go.
+    if (!db.settings.tax7Dec) {
+      const S0 = db.settings;
+      if (S0.taxFrom && S0.taxFrom > today() && +S0.taxBefore !== +S0.taxRate) { if (+S0.taxBefore > 0) S0.taxRate = +S0.taxBefore; else S0.taxOff = true; }
+      delete S0.taxFrom; delete S0.taxBefore; delete S0.taxChange;
+      S0.tax7Dec = '2026-12-07';
+    }
     // Change stamps (build 1): a record from before has its last change = when it was made. Every load, as
     // an older backup or a Restore can bring unstamped records back.
     COLLECTIONS.forEach(k => { if (NO_STAMP.has(k)) return; db[k].forEach(x => { if (!x.updatedAt) x.updatedAt = x.createdAt || x.at || 0; if (!x.updatedBy) x.updatedBy = x.by || 'owner'; }); });
@@ -376,6 +395,12 @@ window.G = window.G || {};
   // taken in with markSeen(false), so they are never stamped or sent back as this phone's changes.
   // Rows from the server (sync build 3) taken in as they are: a newer local change not yet sent is kept (it is
   // sent next and the server decides); a delete removes the record and leaves a marker; nothing is stamped.
+  // Item 10 of the 67-item check (7 Dec): a record from the server is put into the one already here, in place, never as
+  // a new object. A screen or a question that holds a record ("Cancel this job?") then still holds the record in the books
+  // when a sync lands while it waits — before, the change went onto a copy no longer in the books and was lost.
+  const putInPlace = (col, i, rec) => { const cur = db[col][i];
+    if (!cur || typeof cur !== 'object') { db[col][i] = rec; return; }
+    Object.keys(cur).forEach(k => { if (!(k in rec)) delete cur[k]; }); Object.assign(cur, rec); };
   G.applyRemote = rows => {
     const dirty = (dev.sync && dev.sync.dirty) || {}; let n = 0;
     (rows || []).forEach(r => {
@@ -383,8 +408,17 @@ window.G = window.G || {};
       if (col === 'tombstones') return;
       if (col === 'settings') {
         if (r.deleted || !r.data) return;
-        if (dirty[k] && (+db.settings.updatedAt || 0) > at) return;
-        Object.keys(r.data).forEach(x => { if (!PHONE_KEYS.includes(x)) db.settings[x] = r.data[x]; }); delete dirty[k]; n++; return;
+        if (dirty[k] && (+db.settings.updatedAt || 0) > at) return;   // a newer change here, not sent yet, still wins
+        // The server's business settings replace this device's in full (the owner's decision of 8 Dec): a key its copy does
+        // not have is removed here too — three switches are turned by removing a key (the tax back on, every payment method,
+        // the Maps back on), and key by key they stayed as they were on a device that had them. Kept: this phone's own keys
+        // (PHONE_KEYS: not business settings) and the marks of the one-time upgrades (UPGRADE_MARKS: removed, an upgrade would
+        // run again at the next start). A default missing from the copy (an older app's) is filled in, as at load.
+        Object.keys(db.settings).forEach(x => { if (!(x in r.data) && !PHONE_KEYS.includes(x) && !UPGRADE_MARKS.includes(x)) delete db.settings[x]; });
+        Object.keys(r.data).forEach(x => { if (!PHONE_KEYS.includes(x)) db.settings[x] = r.data[x]; });
+        const B = blankSettings(); Object.keys(B).forEach(x => { if (!(x in db.settings) && !PHONE_KEYS.includes(x)) db.settings[x] = B[x]; });
+        if (!Array.isArray(db.settings.customFields)) db.settings.customFields = [];
+        delete dirty[k]; n++; return;
       }
       if (!Array.isArray(db[col])) return;
       const i = db[col].findIndex(x => x.id === r.id), local = i >= 0 ? db[col][i] : null;
@@ -397,7 +431,7 @@ window.G = window.G || {};
         if (!db.tombstones.some(t => t.col === col && t.rid === r.id)) db.tombstones.push({ id: uid(), col, rid: r.id, at: at || Date.now(), by: r.updated_by || '' });
       } else {
         db.tombstones = db.tombstones.filter(t => !(t.col === col && t.rid === r.id));
-        const rec = JSON.parse(JSON.stringify(r.data)); if (i >= 0) db[col][i] = rec; else db[col].push(rec);
+        const rec = JSON.parse(JSON.stringify(r.data)); if (i >= 0) putInPlace(col, i, rec); else db[col].push(rec);
       }
       delete dirty[k]; n++;
       if (col === 'visits' && dev.sync && dev.sync.visitBase) delete dev.sync.visitBase[r.id];   // the server's copy: nothing waits on it
@@ -430,7 +464,7 @@ window.G = window.G || {};
     if (left) { out.updatedAt = local.updatedAt; out.updatedBy = local.updatedBy; dev.sync.visitBase[local.id] = s; }
     else { delete dev.sync.dirty['visits\u0000' + local.id]; delete dev.sync.visitBase[local.id]; }
     db.tombstones = db.tombstones.filter(t => !(t.col === 'visits' && t.rid === local.id));
-    db.visits[i] = out; return true; };
+    putInPlace('visits', i, out); return true; };
   G.dirtyMark = (col, id) => { const sy = dev.sync; if (sy && sy.on) (sy.dirty || (sy.dirty = {}))[col + '\u0000' + id] = 1; };
   let seenSettings = '';
   const settingsLook = () => { const o = Object.assign({}, db.settings); delete o.updatedAt; delete o.updatedBy; return JSON.stringify(o); };
@@ -486,11 +520,15 @@ window.G = window.G || {};
     if (res && typeof res.then === 'function') return res.then(r => { done(); return r; });
     done(); return res;
   };
+  // "Changed since?" compares what a record holds, not how its text is written: once a change's entry has been through the
+  // server (sync), its records come back with their fields in another order (the owner's fix of 8 Dec — before, Undo then
+  // said "changed since" when nothing had changed).
+  const sameAs = (cur, after) => { const o = Object.assign({}, cur); delete o.updatedAt; delete o.updatedBy; return G.canon(o) === G.canon(after); };
   G.undoChange = id => {
     const e = db.deleted.find(x => x.id === id); if (!e || !e.change || e.undoneAt) return { ok: false, n: 0 };
     for (const c of e.change) {
       const cur = G.get(c.col, c.id);
-      const moved = c.after ? !cur || look(cur) !== JSON.stringify(c.after) : !!cur;
+      const moved = c.after ? !cur || !sameAs(cur, c.after) : !!cur;
       if (moved) return { ok: false, n: 0, col: c.col, who: cur ? G.userName(cur.updatedBy) : '', at: cur ? cur.updatedAt : 0 };
     }
     e.change.slice().reverse().forEach(c => {
@@ -583,29 +621,18 @@ window.G = window.G || {};
     }
     if (col === 'payments' || col === 'allocations') A = null;
     if ((col === 'invoices' || col === 'quotes' || col === 'jobs') && obj.discMode == null) obj.discMode = 'ntFirst';
-    // Invoices and quotes keep the rate of their own date. Jobs keep none: a job is priced at today's rate,
-    // so the job page and the invoices made from it always agree.
-    if ((col === 'invoices' || col === 'quotes') && obj.taxRate == null) obj.taxRate = G.rateOn(obj.issued || obj.created || today());
+    // Invoices and quotes take the tax switch's rate when made (7 Dec: the date never decides it); one set to no tax takes
+    // none. Jobs keep none: a job is priced at the current rate, so the job page and its invoices agree.
+    if ((col === 'invoices' || col === 'quotes') && obj.taxRate == null) obj.taxRate = obj.noTax ? 0 : G.taxNow();
     db[col].push(obj); index[col].set(obj.id, obj);
     if (col !== 'tombstones' && db.tombstones.length && db.tombstones.some(t => t.rid === obj.id && t.col === col)) db.tombstones = db.tombstones.filter(t => !(t.rid === obj.id && t.col === col));
     if (link) G.add('allocations', { paymentId: obj.id, customerId: obj.customerId, invoiceId: link.invoiceId, amount: r2(+obj.amount || 0), kind: link.kind, at: link.at });
     return obj; };
-  // Tax rate on a date. A new rate can start on a later day (Settings → "Charge from"): before that day the
-  // rate it replaced applies (taxBefore).
-  G.rateOn = d => { const S = db.settings; return S.taxFrom && d && d < S.taxFrom ? (+S.taxBefore || 0) : (+S.taxRate || 0); };
-  // Saving the rate in Settings. A new rate starts on the chosen day (today at the earliest); until then
-  // the rate in force now still applies. A real change opens the Tax change list (tell customers first).
-  G.setTaxRate = (S, oldRate, oldFrom, nowRate, fromIn) => {
-    const t = today(), from = !fromIn || fromIn < t ? t : fromIn, rate = +S.taxRate || 0;
-    if (rate === oldRate) {   // same rate: only a pending start day can move
-      if (oldFrom > t && +S.taxBefore !== rate) { S.taxFrom = from; if (S.taxChange) S.taxChange.from = from; } else S.taxFrom = oldFrom;
-      return;
-    }
-    if (rate === nowRate) { delete S.taxFrom; delete S.taxBefore; delete S.taxChange; return; }   // back to today's rate: nothing changes
-    S.taxBefore = nowRate; S.taxFrom = from;
-    S.taxChange = { at: t, from, rate, before: nowRate, told: {}, done: false };
-  };
-  G.taxInUse = () => G.rateOn(today()) > 0 || +db.settings.taxRate > 0;
+  // The tax model (owner, 7 Dec 2026): a switch and a rate in Settings. Switch on: the rate; off: none (the rate is kept).
+  G.taxNow = () => db.settings.taxOff ? 0 : (+db.settings.taxRate || 0);
+  G.taxInUse = () => G.taxNow() > 0;
+  // A draft takes the switch's rate when it is issued, not when it was started; one set to no tax stays at none.
+  G.issueTax = inv => { inv.taxRate = inv.noTax ? 0 : G.taxNow(); };
   let trashCap = null, forGoodNow = false;   // forGoodNow: deletes made by Remove for good (build 8: marked, the server never brings them back)
   // Remove for good's deletes (marked; the server never takes them back). Nests: an inner call leaves the outer one marked.
   G.forGood = fn => { const was = forGoodNow; forGoodNow = true; try { return fn(); } finally { forGoodNow = was; } };
@@ -689,7 +716,7 @@ window.G = window.G || {};
     return moved;
   };
   G.calc = function (items, discount, discountPct, mode, taxRate) {
-    const pct = taxRate == null ? G.rateOn(today()) : +taxRate, rate = pct / 100;
+    const pct = taxRate == null ? G.taxNow() : +taxRate, rate = pct / 100;
     let sub = 0, taxable = 0;
     (items || []).forEach(i => { if (i.optional && !i.accepted) return; const t = mode === 'ntFirst' ? r2((+i.qty || 0) * (+i.price || 0)) : (+i.qty || 0) * (+i.price || 0); sub += t; if (i.taxable !== false) taxable += t; });
     sub = r2(sub); taxable = r2(taxable);
@@ -800,16 +827,45 @@ window.G = window.G || {};
     return G.paidOn(inv) > 0 ? 'partial' : 'unpaid';
   };
   G.isOpenInv = inv => ['unpaid', 'partial', 'overdue'].includes(G.invStatus(inv));
+  // Average days to pay for one customer — the one rule Aging and Business health both call (the owner's decision of 8 Dec):
+  // paid invoices only (an unpaid one has an age, shown on its own line, not days to pay yet); opening balances (money owed
+  // from before the app) left out; from the issue date to the last payment, never below 0 (paid ahead counts as 0). asOf
+  // (Aging's "as of" date): only payments made by then count — an invoice counts when its last payment was made by that
+  // date. null when nothing counts.
+  G.daysToPay = (cid, asOf) => {
+    const on = asOf || today(), d = [];
+    G.all('invoices').forEach(i => {
+      if (i.customerId !== cid || i.status !== 'open' || i.opening || G.invStatus(i) !== 'paid') return;
+      const last = G.paymentsFor(i.id).map(p => p.date).filter(Boolean).sort().pop();
+      if (last && last <= on) d.push(Math.max(0, daysBetween(i.issued, last)));
+    });
+    return d.length ? Math.round(d.reduce((a, b) => a + b, 0) / d.length) : null;
+  };
   // What the customer sees (invoice standard). Internal codes stay the same.
-  G.STATUS_LABEL = { draft: 'Draft', unpaid: 'Awaiting payment', partial: 'Awaiting payment', overdue: 'Past due', paid: 'Paid', void: 'Voided', baddebt: 'Bad debt', refunded: 'Refunded' };
+  // Owner, 7 Dec (labels, point 10): "Unpaid" and "Overdue" everywhere; a part-paid invoice reads "Partly paid".
+  G.STATUS_LABEL = { draft: 'Draft', unpaid: 'Unpaid', partial: 'Partly paid', overdue: 'Overdue', paid: 'Paid', void: 'Voided', baddebt: 'Bad debt', refunded: 'Refunded' };
   G.invLabel = inv => G.STATUS_LABEL[G.invStatus(inv)] || G.invStatus(inv);
   G.taxName = () => String(db.settings.taxLabel || '').trim() || 'Tax';
+  // Owner, 7 Dec (point 8): the Subtotal line only when it differs from the Total — a tax, discount, deposit or refund
+  // line — unless Settings → Invoice look → "Always show Subtotal" is on.
+  G.showSubtotal = (doc, t, more) => !!(G.docSettings(doc).alwaysSubtotal || (t.refund ? t.origDisc : t.disc) || G.taxRow(t) || t.refund || more);
+  // Owner, 7 Dec (points 6 and 11): what an invoice was for — the service names from its lines, without repeats, and every
+  // visit date with the month as a word, the month written once per run ("Lawn cut · May 3, 10, 17, Jun 1").
+  G.serviceDays = dates => { let mo = ''; return dates.map(d => { const s = d.slice(0, 7) === mo ? String(+d.slice(8)) : fmtShort(d); mo = d.slice(0, 7); return s; }).join(', '); };
+  G.invServices = inv => {
+    const items = (inv.items || []).filter(x => !(x.optional && !x.accepted));
+    const names = [...new Set(items.map(x => String(x.desc || '').replace(/ — \d+ visits? \(.*\)$/, '').trim()).filter(Boolean))];
+    const ds = new Set(items.map(x => x.date).filter(Boolean));
+    items.forEach(x => (x.visitIds || []).forEach(id => { const v = G.get('visits', id); if (v && v.date) ds.add(v.date); }));
+    db.visits.forEach(v => { if (v.invoiceId === inv.id && v.date) ds.add(v.date); });
+    return [names.join(', '), G.serviceDays([...ds].sort())].filter(Boolean).join(' · ');
+  };
   G.VOID_REASONS = ['Duplicate invoice', 'Created in error', 'Client request', 'Other'];
   // Invoice document settings (the PDF the customer sees). Changes apply to PDFs made from now on:
   // an invoice keeps the settings it was first sent with (inv.docSnap), so a sent PDF never changes.
   G.DOC_DEFAULTS = { layout: 'basic', style: 'clean', headerColor: '#1f5e2a', logoSize: 'm', footerSize: 8,
     showPhone: true, showEmail: true, showWebsite: true, showQty: true, showUnitPrice: true, showLineTotal: true,
-    showPaidDate: true, accountBalance: false, lateStamp: false, paymentStub: false };
+    showPaidDate: true, accountBalance: false, lateStamp: false, paymentStub: false, alwaysSubtotal: false };
   G.CLIENT_VIEW_KEYS = ['showQty', 'showUnitPrice', 'showLineTotal', 'lateStamp', 'accountBalance'];
   G.docSettings = inv => {
     const S = db.settings, base = Object.assign({}, G.DOC_DEFAULTS, S.doc || {}, { terms: S.terms });
@@ -820,6 +876,39 @@ window.G = window.G || {};
   };
   // Freeze the look on first send, so later changes to the settings do not alter what was sent.
   G.freezeDoc = inv => { if (inv && !inv.docSnap) { const S = db.settings; inv.docSnap = Object.assign({}, G.DOC_DEFAULTS, S.doc || {}, { terms: S.terms }); } };
+  // A sent invoice's figures (the owner's decision of 8 Dec): at first send the inputs — lines, discount, rate — and the
+  // total are stamped on the invoice (inv.sentFig). Editing it after that is a visible revision (G.reviseIfSent): the same
+  // number, marked Revised with the date (inv.revisedAt), the figures as sent kept in its history (inv.revisions), and back
+  // to "not sent yet" until it is sent again (which stamps the new figures). "Mark as not sent" releases the stamp.
+  const FIG = ['items', 'discount', 'discountPct', 'discMode', 'taxRate', 'noTax'];
+  const figOf = inv => { const f = JSON.parse(JSON.stringify(FIG.reduce((o, k) => { if (inv[k] != null) o[k] = inv[k]; return o; }, {})));
+    f.total = G.calc(inv.items, inv.discount, inv.discountPct, inv.discMode, inv.taxRate).total; return f; };
+  G.stampSent = inv => { if (inv && !inv.sentFig) inv.sentFig = figOf(inv); };
+  G.unstampSent = inv => { if (inv) delete inv.sentFig; };
+  // "No tax" unticked: the rate the invoice was stamped with (as sent, or as last sent before a revision) — not today's.
+  // null when it was never sent with tax (the caller then takes today's rate).
+  G.stampedRate = inv => { const f = [inv.sentFig].concat((inv.revisions || []).slice().reverse()).find(x => x && !x.noTax); return f ? +f.taxRate || 0 : null; };
+  // What the customer's copy shows, to tell a real change from a save with nothing changed (a line as it prints).
+  const shownOf = inv => {
+    const no = v => (v == null || v === '' || v === false || v === 0 ? null : v);
+    const line = i => ({ desc: String(i.desc || '').trim(), qty: +i.qty || 0, price: i.price === '' ? '' : +i.price || 0, taxable: i.taxable !== false,
+      counted: !(i.optional && !i.accepted), date: i.date || '' });
+    return G.canon({ items: (inv.items || []).map(line), discount: no(+inv.discount || 0), discountPct: no(+inv.discountPct || 0), discMode: no(inv.discMode),
+      taxRate: +inv.taxRate || 0, noTax: no(inv.noTax), total: G.calc(inv.items, inv.discount, inv.discountPct, inv.discMode, inv.taxRate).total,
+      customerId: inv.customerId, issued: inv.issued || '', due: inv.due || '', payTerm: inv.payTerm || G.custTerm(inv.customerId),
+      notes: no(String(inv.notes || '').trim()), disclaimer: no(inv.disclaimer) });
+  };
+  // After an edit is saved: was this invoice sent, and does its copy now show something else? Then it is a revision.
+  G.reviseIfSent = (inv, before) => {
+    if (!before || !before.sentAt || shownOf(before) === shownOf(inv)) return false;
+    // The history keeps the earlier copy's figures (as sent) and, so every revision shows what changed (8 Dec), its dates,
+    // terms, customer, message and disclaimer (the text the copy showed: its own, else the look's terms it was sent with).
+    const said = before.disclaimer || (before.docSnap && before.docSnap.terms) || db.settings.terms || '';
+    inv.revisions = (before.revisions || []).concat([Object.assign({ at: today(), sentAt: before.sentAt, issued: before.issued || '', due: before.due || '',
+      payTerm: before.payTerm || G.custTerm(before.customerId), customerId: before.customerId, notes: String(before.notes || '').trim(), disclaimer: said }, before.sentFig || figOf(before))]);
+    inv.revisedAt = today(); inv.sentAt = ''; delete inv.sentFig;
+    return true;
+  };
   G.nDays = n => `${n} day${+n === 1 ? '' : 's'}`;
   G.daysOverdue = inv => inv.due ? Math.max(0, daysBetween(inv.due, today())) : 0;
   G.customerBalance = cid => r2(db.invoices.filter(i => i.customerId === cid && G.isOpenInv(i)).reduce((s, i) => s + G.balanceOf(i), 0));
@@ -942,6 +1031,7 @@ window.G = window.G || {};
     if (j.rule && j.rule.freq !== 'none') {
       const first = vs.map(v => v.date).sort()[0];
       if (first) j.rule.start = first;
+      if (j.rule.end) j.rule.end = addDays(j.rule.end, days);   // owner, 7 Dec (item 15): the series keeps its length
       if (j.rule.freq === 'weekly' && days % 7) j.rule.days = (j.rule.days || []).map(d => ((d + days) % 7 + 7) % 7);
       j.genThrough = addDays(j.genThrough || from, days);
     }
@@ -1015,12 +1105,12 @@ window.G = window.G || {};
       const where = (G.property(j.propertyId) || {}).address;
       if (j.billing === 'per_visit' || j.billing === 'monthly') {
         const vs = G.billableVisits(j); if (!vs.length) return;
-        const line = (it, v, desc) => ({ desc: desc || it.desc, qty: +it.qty || 1, price: +it.price || 0, taxable: it.taxable !== false, date: v ? v.date : undefined, where, jobId: j.id, serviceId: it.serviceId || '' });
+        const line = (it, v, desc) => ({ desc: desc || it.desc, qty: +it.qty || 1, price: it.price === '' ? '' : +it.price || 0, taxable: it.taxable !== false, date: v ? v.date : undefined, where, jobId: j.id, serviceId: it.serviceId || '', visitIds: v ? [v.id] : [] });
         // A visit with its own price (N1) is always its own line(s); the rest follow the job's price.
         const plain = perVisitLines ? [] : vs.filter(v => !v.items);
         if (plain.length) {
           const dates = plain.map(v => fmtShort(v.date)).join(', ');
-          j.items.forEach((it, n) => items.push({ desc: it.desc + (n === 0 ? ` — ${plain.length} visit${plain.length > 1 ? 's' : ''} (${dates})` : ''), qty: r2((+it.qty || 1) * plain.length), price: +it.price || 0, taxable: it.taxable !== false, where, jobId: j.id, serviceId: it.serviceId || '' }));
+          j.items.forEach((it, n) => items.push({ desc: it.desc + (n === 0 ? ` — ${plain.length} visit${plain.length > 1 ? 's' : ''} (${dates})` : ''), qty: r2((+it.qty || 1) * plain.length), price: it.price === '' ? '' : +it.price || 0, taxable: it.taxable !== false, where, jobId: j.id, serviceId: it.serviceId || '' , visitIds: plain.map(v => v.id) }));
         }
         vs.forEach(v => {
           if (perVisitLines || v.items) (v.items || j.items).forEach(it => items.push(line(it, v)));
@@ -1034,8 +1124,8 @@ window.G = window.G || {};
         // The fixed price is billed once; extras added on any visit are always billed too, also after
         // the job's own invoice was made (never silently unbilled — CRM study, D4).
         const billedBefore = G.jobInvoices(j.id).some(i => i.status !== 'void');
-        if (!billedBefore) { j.items.forEach(it => items.push(Object.assign({}, it, { date: (done[done.length - 1] || {}).date || '', where, jobId: j.id }))); discount += jobDisc(j); }
-        done.forEach(v => (v.extras || []).forEach(it => items.push({ desc: it.desc, qty: +it.qty || 1, price: +it.price || 0, taxable: it.taxable !== false, date: v.date, where, jobId: j.id })));
+        if (!billedBefore) { j.items.forEach(it => items.push(Object.assign({}, it, { date: (done[done.length - 1] || {}).date || '', where, jobId: j.id, visitIds: done.map(v => v.id) }))); discount += jobDisc(j); }
+        done.forEach(v => (v.extras || []).forEach(it => items.push({ desc: it.desc, qty: +it.qty || 1, price: +it.price || 0, taxable: it.taxable !== false, date: v.date, where, jobId: j.id, visitIds: [v.id] })));
         done.forEach(v => visitIds.push(v.id));
         jobIds.push(j.id);
       }
@@ -1087,13 +1177,23 @@ window.G = window.G || {};
     const term = data.payTerm || G.custTerm(data.customerId);
     const inv = G.add('invoices', Object.assign({ discount: 0, discountPct: 0, issued, due: addDays(issued, G.termDays(term)), payTerm: term, status: 'open', notes: '', jobIds: [], created: today() }, data));
     if (inv.status !== 'draft') G.issueNumber(inv, 'invoices');   // a draft has no number until it is issued
-    (data.visitIds || []).forEach(id => { const v = G.get('visits', id); if (v) v.invoiceId = inv.id; });
+    // Defect fix (7 Dec): a visit is linked by its line. A visit whose line was taken off before saving is not billed.
+    const billed = lineVisits(inv.items); if (billed) inv.lineLinks = true;   // this invoice's lines say which visits they bill
+    (data.visitIds || []).forEach(id => { const v = G.get('visits', id); if (v && (!billed || billed.has(id))) v.invoiceId = inv.id; });
     // Deposit collected on the quote this work came from → "Deposit collected" on this invoice.
     if (inv.status !== 'draft') G.linkDepositsFor(inv);
     delete inv.visitIds;
     if (inv.status === 'open' && S.autoApplyCredit) G.applyCredit(inv);
     return inv;
   };
+  // The visits an invoice's lines bill (lines made since 7 Dec carry them); null when none does.
+  const lineVisits = items => { if (!(items || []).some(it => Array.isArray(it.visitIds))) return null;
+    const set = new Set(); items.forEach(it => (it.visitIds || []).forEach(id => set.add(id))); return set; };
+  G.lineVisits = lineVisits;
+  // After an invoice's lines are edited: a visit whose line is gone is free again (back in To invoice). Only for an
+  // invoice made since the fix (lineLinks); one made before, or typed by hand, keeps its links as they are.
+  G.relinkVisits = inv => { if (inv.status === 'void' || !inv.lineLinks) return; const billed = lineVisits(inv.items) || new Set();
+    db.visits.forEach(v => { if (v.invoiceId === inv.id && !billed.has(v.id)) v.invoiceId = ''; }); };
   G.voidInvoice = function (inv) {
     inv.status = 'void';
     db.visits.forEach(v => { if (v.invoiceId === inv.id) v.invoiceId = ''; });
@@ -1162,7 +1262,7 @@ window.G = window.G || {};
   // Payment on one invoice; anything above its balance stays on the payment as credit.
   G.payInvoice = function (inv, amount, date, method, ref) {
     const bal = G.balanceOf(inv), amt = r2(amount), applied = Math.min(amt, bal);
-    if (inv.status === 'draft') { inv.status = 'open'; G.issueNumber(inv, 'invoices'); }
+    if (inv.status === 'draft') { inv.status = 'open'; G.issueTax(inv); G.issueNumber(inv, 'invoices'); }
     const p = G.add('payments', { customerId: inv.customerId, date, amount: amt, method, ref: ref || '', note: amt > applied ? `Overpayment on ${inv.num ? '#' + inv.num : G.docRef(inv, 'invoice')}` : '' });
     if (applied > 0) allocate(p, inv, applied, 'paid');
     return r2(amt - applied);

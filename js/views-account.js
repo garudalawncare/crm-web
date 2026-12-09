@@ -77,10 +77,10 @@
           ${P().me && P().me.name ? `<p class="small">On this phone your changes are recorded as <b>${h(P().me.name)}</b>.</p>` : ''}
           ${G.syncOn() && ['owner', 'admin'].includes(G.role()) ? '<a class="btn alt block" href="#/team">Team</a>' : ''}
           ${a.memberships && !a.memberships.length ? '<p class="small red-t">This account is not in a team yet. Ask the owner for an invite, then use Join a team.</p>' : ''}
-          ${a.expired ? `<p class="small red-t">The server ended this sign-in. The books stay on this phone; sign in again to sync.</p>
+          ${a.expired ? `<p class="small red-t">${a.expiredWhy === 'trust' ? 'Signed in 90 days ago on this phone: sign in again, with your code, to keep syncing. The books stay on this phone.' : 'The server ended this sign-in. The books stay on this phone; sign in again to sync.'}</p>
             <form id="acSignIn"><input type="hidden" name="email" value="${h(a.email)}">${G.fld('Password', 'password', '', 'password', 'required autocomplete="current-password"')}<button class="btn block">Sign in again</button></form>` : ''}
           <p class="small muted">Server: ${host}${a.checkedAt ? ' · checked ' + h(new Date(a.checkedAt).toLocaleString('en-CA', { dateStyle: 'medium', timeStyle: 'short' })) : ''}</p>
-          <p class="small muted">This phone stays signed in with no signal.</p>
+          ${G.WEB ? webTrustLine() : `<p class="small muted">This phone stays signed in with no signal${a.trustedUntil ? `, until ${h(G.fmtDateY(G.iso(new Date(a.trustedUntil))))} (90 days from the sign-in with your code); then sign in again` : ''}.</p>`}
           <button class="btn alt block" data-act="acSignOut">Sign out</button>
           <p class="small muted">Signing out removes the business’s books from this phone (they stay on the server and come back at the next sign-in).</p></div>${syncCard(a)}`;
     },
@@ -130,6 +130,7 @@
   G.afterPassword = afterPassword;
   async function finish(s) {
     delete s.pending; delete s.factorId;
+    s.trustedUntil = Date.now() + G.TRUST_MS;   // trust this device (owner, 7 Dec): this sign-in lasts 90 days
     const m = await cli().memberships(s); if (m.ok && Array.isArray(m.data)) s.memberships = m.data;
     // Build 8: another person signing in on this phone. Changes still waiting to be sent are the person before's: they are
     // sent first (under their name), so this sign-in waits. With nothing waiting the phone takes the server's copy again
@@ -144,6 +145,7 @@
     const sy = P().sync, mine = (s.memberships || []).find(x => sy && x.business_id === sy.business) || (s.memberships || []).find(x => !x.needs_two_factor || s.aal === 'aal2');
     if (mine && G.setMe) G.setMe(mine, s);
     s.checkedAt = Date.now(); P().auth = s; G.save();
+    G.deviceSeen(s);   // the new-device email: the server is told which device this sign-in finished on (best effort)
     // Login-first: the sign-in brings the business's books down by itself and opens them (the web version starts its own).
     if (!G.WEB && mine && !G.syncOn()) {
       location.hash = '#/'; G.render();
@@ -163,8 +165,12 @@
       enrolling = { id: r.data.id, qr: r.data.totp.qr_code, secret: r.data.totp.secret, uri: r.data.totp.uri }; G.render();
     } finally { busy = false; }
   });
-  G.act('syncNow', async () => { const r = await G.syncNow(); if (!r.ok) G.warn(r.error); G.render(); });
-  G.act('syncStart', async () => { const r = await G.syncStart(); if (!r.ok) G.warn(r.error); G.render(); });
+  // A real wait (the network): the button says "Syncing…" and takes no second tap; then a colour change, or what went wrong
+  // under it, in words (the button feedback standard, 7 Dec).
+  G.act('syncNow', async (d, el) => { if (G.fbBusyNow('syncNow:')) return; const end = G.fbBusy('syncNow:', 'Syncing…');
+    const r = await G.syncNow(); G.render(); end(r.ok ? 'ok' : 'fail', r.ok ? '' : 'Sync failed', { why: r.error }); });
+  G.act('syncStart', async (d, el) => { if (G.fbBusyNow('syncStart:')) return; const end = G.fbBusy('syncStart:', 'Trying…');
+    const r = await G.syncStart(); G.render(); end(r.ok ? 'ok' : 'fail', r.ok ? '' : 'Could not start sync', { why: r.error }); });
   G.act('firstUpload', async () => {
     if (G.uploadBusy) return;
     const fu = P().firstUpload, again = fu && !fu.done && fu.uploadedAt;
@@ -176,7 +182,10 @@
     G.render();
   });
   G.act('acCancel', () => { enrolling = null; const a = P().auth; P().auth = a ? { email: a.email } : null; G.save(); G.render(); });
-  G.act('acForget', async () => { if (!(await G.confirm('Disconnect this phone from the server?', 'Disconnect', false))) return; P().server = null; P().auth = null; G.save(); G.render(); });
+  // Changing the server is in the locked space on the phone (an address put there by someone else would take the next
+  // sign-in). The web's own sign-in page keeps it open: no sign-in, nothing of the business in that browser yet.
+  G.act('acForget', async () => { if (!G.WEB && !(await G.unlockSpace('Changing the server'))) return;
+    if (!(await G.confirm('Disconnect this phone from the server?', 'Disconnect', false))) return; P().server = null; P().auth = null; G.save(); G.render(); });
   // Signing out (login-first): what waits to be sent goes first; while anything is still waiting the phone stays signed in
   // (with no signal it would be lost). Then the business's books and photos leave this phone and the sign-in page shows.
   G.act('acSignOut', async () => {
@@ -191,6 +200,59 @@
     if (a && a.access) await cli().signOut(a).catch(() => {});   // best effort; with no signal the phone signs out anyway
     await G.signOutHere();
   });
+  // The new-device email (security package; the owner's approval of 8 Dec): once a sign-in finishes, the server's notice
+  // function is told which device it was; a device new to a business owner's account sends the owner an email (kind,
+  // roughly where, when — server/functions/new-device). The phone keeps its id for good (not in backups, not cleared at
+  // sign-out); the web has the browser's own (web/boot.js: a trusted browser keeps one; any other session has its own).
+  // Best effort: no signal, or a server without the function, changes nothing here.
+  const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+  G.deviceId = () => { if (G.WEB && G.webDeviceId) return G.webDeviceId(); const p = P(); if (!p.deviceId) { p.deviceId = newId(); G.save(); } return p.deviceId; };
+  G.deviceSeen = s => { try { if (P().server && s && s.access) cli().deviceSeen(s, { device: G.deviceId(), app: G.WEB ? 'web' : 'phone' }).catch(() => {}); } catch (e) { /* best effort */ } };
+  // Trust this device (security package, owner 7 Dec): a sign-in with the code lasts 90 days on a phone, then the phone signs
+  // in again with the code (the books stay on it). A phone signed in before this counts its 90 days from now. On the web the
+  // browser's own trust (web/boot.js) decides; an untrusted tab's sign-in ends with the tab anyway.
+  G.TRUST_MS = 90 * 864e5;
+  G.trustCheck = () => {
+    const a = P().auth; if (G.WEB || !a || !a.access || a.pending) return;
+    if (!a.trustedUntil) { a.trustedUntil = Date.now() + G.TRUST_MS; G.save(); }
+    else if (Date.now() > a.trustedUntil && !a.expired) { a.expired = true; a.expiredWhy = 'trust'; G.save(); }
+  };
+  // A fresh code (security package, owner 7 Dec; server 021): with sync on, the owner's team changes and Remove for good
+  // need the code from the authenticator app typed in the last 5 minutes — the server checks it, so a sign-in taken from a
+  // device can do none of them. The app asks for the code first when its copy says the last one is over 4 minutes old (the
+  // server's time, this phone's clock set against it), and again whenever the server says so. The code is checked on this
+  // same sign-in (nothing else about it changes: its 90 days, the business, the role).
+  const FRESH_MS = 4 * 60000;
+  G.codeFresh = () => { const a = P().auth; return !!(a && +a.codeAt > 0 && Date.now() - (+a.lag || 0) - a.codeAt < FRESH_MS); };
+  G.freshCode = async (what, again) => {
+    if (!again && G.codeFresh()) return true;
+    if (G.refreshSignIn) await G.refreshSignIn();
+    const a = P().auth; if (!a || !a.access || a.pending || a.expired) { G.warn('Sign in again first (More → Account & sync).'); return false; }
+    const fs = await cli().factors(a), f = fs && fs.find(x => x.status === 'verified');
+    if (!fs) { G.warn(`${what} needs the code from your authenticator app, and the server checks it: no connection to the server now. Try again with signal.`); return false; }
+    if (!f) { G.warn(`${what} needs the code from your authenticator app, and this account has none set up.`); return false; }
+    return new Promise(res => {
+      let ok = false;
+      G.openSheet(`<h2>Your code, please</h2><p class="small">${h(what)} needs the 6-digit code from your authenticator app (${h(a.email || 'this account')}), typed now.</p>
+        <form id="freshCode" data-noask>${G.fld('Code', 'code', '', 'text', 'required inputmode="numeric" autocomplete="one-time-code" maxlength="8"')}${G.formEnd('Confirm')}</form>`, async fd => {
+        const cur = P().auth, v = await cli().checkCode(cur, f.id, fd.get('code'));
+        if (!v.ok) { G.warn(v.error); return false; }
+        P().auth = Object.assign(v.session, { memberships: cur.memberships, checkedAt: cur.checkedAt }, cur.trustedUntil ? { trustedUntil: cur.trustedUntil } : {});
+        G.save(); if (G.WEB) await G.flush();
+        ok = true;
+      });
+      G.sheetGone(() => res(ok));
+      const i = G.$('#freshCode [name=code]'); if (i) try { i.focus(); } catch (e) { /* fine */ }
+    });
+  };
+  // Remove for good (customers, Deleted items, leads; an Undo that takes a payment back): with sync on, the code first.
+  G.forGoodCode = what => G.syncOn() ? G.freshCode(what) : Promise.resolve(true);
+  // …and sent straight away, while the code is fresh (the server refuses it otherwise, and its copy comes back).
+  G.forGoodSend = () => { if (G.syncOn()) G.syncNow().catch(() => {}); };
+  const webTrustLine = () => { const u = G.webTrusted ? G.webTrusted() : 0;
+    return u ? `<p class="small">🔒 This browser is trusted until ${h(G.fmtDateY(G.iso(new Date(u))))}: it stays signed in, no code. Only the sign-in is kept here, never the books.</p><button class="btn alt block" data-act="webTrustStop">Stop trusting this browser</button>`
+      : '<p class="small muted">This browser is not trusted: closing it signs you out. To trust it, sign out and sign in again with “Trust this browser” ticked.</p>'; };
+  G.act('webTrustStop', () => { if (G.webTrustStop) G.webTrustStop(); G.render(); });
   G.signOutHere = async () => {
     await G.replaceAll({ version: 3, settings: {} });
     const a = P().auth; P().auth = a ? { email: a.email } : null;
@@ -199,11 +261,17 @@
     location.hash = '#/'; G.render();
   };
   // Keep the sign-in fresh when there is signal: on start and when the app comes back. Never blocks the app.
-  G.refreshSignIn = async () => {
-    const a = P().auth; if (!P().server || !a || !a.refresh || a.pending) return;
+  // Web (one sign-in per browser, 7 Dec): the tabs share one sign-in, so one tab at a time refreshes it — the browser's lock;
+  // inside it, a moment for the newest session another tab just told about, then refresh only if it still needs it.
+  G.refreshSignIn = async () => (G.WEB && navigator.locks && navigator.locks.request)
+    ? navigator.locks.request('garudaWeb.refresh', async () => { await new Promise(r => setTimeout(r, 80)); return refreshNow(); })
+    : refreshNow();
+  const refreshNow = async () => {
+    G.trustCheck();
+    const a = P().auth; if (!P().server || !a || !a.refresh || a.pending || a.expired) return;
     if (a.expiresAt - Date.now() > 5 * 60000) return;
     const r = await cli().refresh(a);
-    if (r.ok) { P().auth = Object.assign(r.session, { memberships: a.memberships, checkedAt: Date.now() }); G.save(); }   // the new token says the sign-in level
+    if (r.ok) { P().auth = Object.assign(r.session, { memberships: a.memberships, checkedAt: Date.now() }, a.trustedUntil ? { trustedUntil: a.trustedUntil } : {}); G.save(); if (G.WEB) await G.flush(); }   // (web: the other tabs hear of it before the lock is let go)   // the new token says the sign-in level
     else if (r.status === 400 || r.status === 401) { a.expired = true; G.save(); }   // revoked or too old; no signal (0) changes nothing
   };
 })(window.G);
