@@ -298,9 +298,13 @@
       <div class="grid2 mt">${G.fld('Discount %', 'discountPct', discountPct || '', 'number', 'step="0.1" min="0" max="100" id="liPct" inputmode="decimal"')}${G.fld('Discount $', 'discount', discount || '', 'number', 'step="0.01" min="0" id="liDisc" inputmode="decimal"')}</div>
       <div class="totals-mini" id="liTotal"></div></div>`;
   };
+  // What a line carries that the editor does not show (a quote line's "accepted" mark, anything else) goes through a save
+  // unchanged (replay Day 1, owner's go of 10 Dec: a no-change save on an approved quote dropped its accepted extras).
+  const SHOWN = new Set(['desc', 'qty', 'price', 'taxable', 'optional', 'date', 'where', 'serviceId', 'jobId', 'visitIds']);
+  const keepOf = i => { const k = {}; Object.keys(i || {}).forEach(x => { if (!SHOWN.has(x) && i[x] !== undefined) k[x] = i[x]; }); return Object.keys(k).length ? JSON.stringify(k) : ''; };
   function liRow(i, optional) {
-    const meta = [i.date ? G.fmtShort(i.date) : '', i.where || ''].filter(Boolean).join(' · ');
-    return `<div class="li-row" data-date="${h(i.date || '')}" data-where="${h(i.where || '')}" data-sid="${h(i.serviceId || '')}" data-job="${h(i.jobId || '')}" data-visits="${h((i.visitIds || []).join(','))}">
+    const meta = [i.date ? G.fmtShort(i.date) : '', i.where || ''].filter(Boolean).join(' · '), keep = keepOf(i);
+    return `<div class="li-row" data-date="${h(i.date || '')}" data-where="${h(i.where || '')}" data-sid="${h(i.serviceId || '')}" data-job="${h(i.jobId || '')}" data-visits="${h((i.visitIds || []).join(','))}"${keep ? ` data-keep="${h(keep)}"` : ''}>
       <div class="li-d"><input type="text" class="li-desc" placeholder="Service or item" data-k="desc" value="${h(i.desc)}" aria-label="Description">${meta ? `<div class="li-meta">${h(meta)}</div>` : ''}</div>
       <label class="li-q"><small>Qty</small><input type="number" inputmode="decimal" step="any" min="0" data-k="qty" value="${h(i.qty)}"></label>
       <label class="li-p"><small>Price $</small><input type="number" inputmode="decimal" step="0.01" data-k="price" placeholder="0.00" value="${h(i.price)}"></label>
@@ -349,13 +353,14 @@
   // The tax tick shows once a rate is set (or on a document that carries one); at 0% there is nothing to decide.
   G.taxShown = () => G.taxInUse() || +G._editTaxRate > 0;
   G.readItems = (sheet, loose) => [...sheet.querySelectorAll('.li-row')].map(r => {
-    const it = {
+    let kept = {}; try { kept = r.dataset.keep ? JSON.parse(r.dataset.keep) : {}; } catch (e) { kept = {}; }
+    const it = Object.assign(kept, {
       desc: r.querySelector('[data-k=desc]').value.trim(),
       qty: +r.querySelector('[data-k=qty]').value || 0,
       price: (v => v === '' ? '' : +v || 0)(r.querySelector('[data-k=price]').value.trim()),   // item 53 (7 Dec): blank = no price set; 0 = $0
       taxable: r.querySelector('[data-k=taxable]').checked
-    };
-    const o = r.querySelector('[data-k=optional]'); if (o && o.checked) it.optional = true;
+    });
+    const o = r.querySelector('[data-k=optional]'); if (o && o.checked) it.optional = true; else delete it.accepted;   // accepted only on an optional line
     if (r.dataset.date) it.date = r.dataset.date;
     if (r.dataset.sid) it.serviceId = r.dataset.sid;
     if (r.dataset.job) it.jobId = r.dataset.job;

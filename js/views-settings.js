@@ -186,7 +186,8 @@
         <p class="small muted">Used for the route map, address suggestions and drive times. Empty: no map, and Optimize orders stops by straight-line distance. Every phone of the business uses this key.</p></div>
         <div class="card"><h3>Job costing</h3>${G.fld('Labour cost per hour ($) — used for job profit', 'labourRate', S.labourRate || '', 'number', 'step="0.01" min="0" inputmode="decimal"')}</div>
         <div class="card"><h3>Invoices & quotes</h3>
-        <div class="grid2">${G.fld('Next invoice #', 'nextInvoice', S.nextInvoice, 'number')}${G.fld('Next quote #', 'nextQuote', S.nextQuote, 'number')}</div>
+        ${G.syncOn && G.syncOn() ? `<p class="small" id="nextNums">Numbers come from the server, in order: next invoice <b>#${G.nextNumSeen('invoices')}</b> · next quote <b>#${G.nextNumSeen('quotes')}</b></p>`   // owner, 10 Dec: the fields did nothing with sync on
+          : `<div class="grid2">${G.fld('Next invoice #', 'nextInvoice', S.nextInvoice, 'number')}${G.fld('Next quote #', 'nextQuote', S.nextQuote, 'number')}</div>`}
         <div class="grid2">${G.sel('Default payment terms', 'payTerm', S.payTerm, G.TERMS.map(t => [t[0], t[1]]))}${G.fld('Quotes valid (days)', 'quoteValidDays', S.quoteValidDays, 'number', 'min="1"')}</div>
         ${G.sel('Recurring visits on invoices', 'invoiceLines', S.invoiceLines, [['per_visit', 'One line per visit, with its date'], ['combined', 'One combined line per service']])}
         <label class="checkline"><input type="checkbox" name="autoApplyCredit" ${S.autoApplyCredit ? 'checked' : ''}> Use customer credit automatically on new invoices</label>
@@ -213,8 +214,8 @@
         if ((taxChanged || (keyTyped && keyTyped !== keyBefore)) && !(await G.unlockSpace(taxChanged ? 'Changing the tax' : 'Changing the Maps key'))) return;
         // Invoice / quote numbers can never go back to a number already used.
         const maxInv = Math.max(0, ...G.all('invoices').map(i => +i.num || 0)), maxQ = Math.max(0, ...G.all('quotes').map(q => +q.num || 0));
-        if (+fd.get('nextInvoice') <= maxInv) { G.warn(`Next invoice # must be above ${maxInv} (already used)`); return; }
-        if (+fd.get('nextQuote') <= maxQ) { G.warn(`Next quote # must be above ${maxQ} (already used)`); return; }
+        if (fd.has('nextInvoice') && +fd.get('nextInvoice') <= maxInv) { G.warn(`Next invoice # must be above ${maxInv} (already used)`); return; }
+        if (fd.has('nextQuote') && +fd.get('nextQuote') <= maxQ) { G.warn(`Next quote # must be above ${maxQ} (already used)`); return; }
         if (fd.get('taxOn') && !(+fd.get('taxRate') > 0)) { G.warn('Enter the tax rate, or untick Charge tax'); return; }
         const pm = fd.getAll('payMethod'); if (!pm.length) { G.warn('Tick at least one payment method you take'); return; }
         for (const [k, v] of fd) { if (k === 'taxOn' || k === 'payMethod') continue; if (k === 'googleKey' && !String(v).trim()) continue;   /* an empty box keeps the saved key */ if (['taxRate', 'nextQuote', 'nextInvoice', 'quoteValidDays', 'labourRate'].includes(k)) { if (v !== '') S[k] = +v; } else S[k] = String(v).trim(); }

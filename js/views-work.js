@@ -166,7 +166,10 @@
       if (G.itemsProblem(items)) { G.warn(G.itemsProblem(items)); return false; }
       const dep = fd.get('depType') !== 'none' && +fd.get('depValue') ? { type: fd.get('depType'), value: +fd.get('depValue') } : null;
       // N9: an approved quote whose terms change goes back to "needs approval"; the approved version is kept.
-      const terms = x => JSON.stringify([x.items, +x.discount || 0, +x.discountPct || 0, x.deposit || null]);
+      // What the customer agreed to, and nothing else (replay Day 1, owner's go of 10 Dec): each line's description, quantity,
+      // price, tax tick, optional and accepted; the discount; the deposit. A save that changes none of it keeps the approval.
+      const terms = x => JSON.stringify([(x.items || []).map(i => [String(i.desc || '').trim(), +i.qty || 0, i.price === '' ? '' : +i.price || 0, i.taxable !== false, !!i.optional, !!(i.optional && i.accepted)]),
+        +x.discount || 0, +x.discountPct || 0, x.deposit ? [x.deposit.type, +x.deposit.value || 0] : null]);
       const was = !isNew && q.status === 'approved' ? { terms: terms(q), copy: { items: JSON.parse(JSON.stringify(q.items)), discount: q.discount, discountPct: q.discountPct, deposit: q.deposit, total: G.calcDoc(q).total, approvedAt: q.approvedAt || '' } } : null;
       Object.assign(q, { customerId: fd.get('customerId'), propertyId: fd.get('propertyId'), title: fd.get('title').trim(), items, discount: +fd.get('discount') || 0, discountPct: +fd.get('discountPct') || 0, validUntil: fd.get('validUntil'), notes: fd.get('notes').trim(), deposit: dep });
       if (was && terms(q) !== was.terms) { q.approvedCopy = Object.assign(was.copy, { changedAt: G.today(), by: G.userId() }); q.status = q.sentAt ? 'sent' : 'draft'; }
@@ -1173,11 +1176,12 @@
   function routeDay(day) {
     {
       const vs = G.visitsOn(day), { route, loose } = routeParts(vs), todo = route.filter(v => v.status === 'scheduled');
-      const val = route.reduce((s, v) => s + (v.status === 'skipped' ? 0 : G.visitValue(v)), 0);
+      // Beside "N stops left": the value of the stops still to do; once all are done, the day's total (replay Day 1, owner 10 Dec).
+      const val = route.reduce((s, v) => s + (v.status === 'skipped' ? 0 : G.visitValue(v)), 0), valLeft = todo.reduce((s, v) => s + G.visitValue(v), 0);
       const url = routeUrl(route);
       const located = route.filter(visitPoint).length;
       const opt = G.state.optMsg && G.state.optMsg.day === day ? G.state.optMsg.text : '';
-      return `<div id="routeDay"><div class="section-h"><h2>${h(fmtDate(day))}</h2><span class="small muted">${todo.length} stop${todo.length === 1 ? '' : 's'} left${val ? ' · ' + G.moneyShort(val) : ''}</span></div>
+      return `<div id="routeDay"><div class="section-h"><h2>${h(fmtDate(day))}</h2><span class="small muted" id="routeLeft">${todo.length ? `${todo.length} stop${todo.length === 1 ? '' : 's'} left${valLeft ? ' · ' + G.moneyShort(valLeft) : ''}` : route.length ? `All done${val ? ' · ' + G.moneyShort(val) : ''}` : '0 stops left'}</span></div>
         ${url ? `<a class="btn block big-btn" href="${url}" target="_blank" rel="noopener">🗺 Start route in Google Maps</a>` : ''}
         ${!G.show('routeMap') || !located ? '' : !G.db().settings.routeMapOpen
           ? `<button class="map-bar" data-act="mapToggle" aria-label="Show map">${ICON.eye}<span>Map</span></button>`

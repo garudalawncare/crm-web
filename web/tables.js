@@ -63,7 +63,8 @@
       ['Next', j => { const n = G.jobNext(j); return n && n.date ? n.date : ''; }, j => { const n = G.jobNext(j); return n ? `<span class="${n.overdue ? 'red-t' : ''}">${h(n.date && !n.overdue ? day(n.date) : G.nextText(n))}</span>` : ''; }],
       ['Done', j => G.jobVisits(j.id).filter(v => v.status === 'done').length, null, 'num'],
       ['Status', j => j.rule && j.rule.paused && j.status === 'active' ? 'paused' : j.status, j => badge(j.rule && j.rule.paused && j.status === 'active' ? 'paused' : j.status)]] },
-    payments: { link: p => p.invoiceId && G.get('invoices', p.invoiceId) ? '#/invoice/' + p.invoiceId : '#/customer/' + p.customerId, cols: [
+    payments: { link: p => !p.refund ? '' : p.invoiceId && G.get('invoices', p.invoiceId) ? '#/invoice/' + p.invoiceId : '#/customer/' + p.customerId,
+      act: p => p.refund ? '' : `data-act="payOpen" data-id="${h(p.id)}"`, cols: [   // a payment opens itself (replay Day 1, 10 Dec)
       ['Date', p => p.date || '', p => h(day(p.date))],
       ['Customer', p => G.customer(p.customerId).name],
       ['Method', p => p.method || ''],

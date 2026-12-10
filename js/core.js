@@ -1158,6 +1158,10 @@ window.G = window.G || {};
     }
     return doc ? doc.num : 0; };
   G.NUMBER_KEY = NUMBER_KEY;
+  // With sync on, the next number as this device can see it (Settings' read-only line, owner 10 Dec): past every number on a
+  // live document and on one kept in Deleted items. The server gives it (018: past the counter, every live number and every
+  // number ever given), so this is what the server will give unless another device has just taken one.
+  G.nextNumSeen = col => 1 + Math.max(0, ...db[col].map(x => +x.num || 0), ...(db.deleted || []).flatMap(e => ((e.items || {})[col] || []).map(x => +x.num || 0)));
   // "#1052", or "Draft" while a document has no number yet.
   G.docNo = d => d && d.num ? '#' + d.num : d && d.numberPending ? 'Ready to issue' : 'Draft';
   G.jobNo = j => j && j.num ? '#' + j.num : '#—';   // a job made with sync on and no signal gets its number on the next sync

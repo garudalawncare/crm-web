@@ -40,6 +40,8 @@
   // A credit (money received with no invoice to pay yet) shows once, at the time it came in, for its
   // full amount; each time it is used on an invoice that shows as its own "Credit used" line.
   // Build 2: from payments (money received) and their allocations (where it went).
+  // A payment's rows open the payment itself (its sheet links on to the invoices and the quote; replay Day 1, 10 Dec).
+  const payAttr = p => `href="#" data-act="payOpen" data-id="${p.id}"`;
   function moneyEvents(cid) {
     const ev = [];
     const invLink = id => { const inv = G.get('invoices', id); return inv ? { num: inv.num, no: G.docNo(inv), href: `href="#/invoice/${inv.id}"`, issued: inv.issued, t: inv.createdAt } : null; };
@@ -48,12 +50,12 @@
       const al = G.allocsOf(p.id).filter(a => !a.reverses), q = p.quoteId && G.get('quotes', p.quoteId);
       const paid = al.filter(a => a.kind === 'paid' && G.allocNet(a) > 0.004);
       paid.forEach(a => { const inv = invLink(a.invoiceId), x = G.allocNet(a);
-        ev.push({ kind: 'pay', d: p.date, t: p.createdAt || 0, step: 4, i: '💵', amt: x, title: `Payment ${money(x)} — ${p.method}`, sub: [inv ? 'Invoice ' + inv.no : '', p.ref].filter(Boolean).join(' · '), attr: inv ? inv.href : '' }); });
+        ev.push({ kind: 'pay', d: p.date, t: p.createdAt || 0, step: 4, i: '💵', amt: x, title: `Payment ${money(x)} — ${p.method}`, sub: [inv ? 'Invoice ' + inv.no : '', p.ref].filter(Boolean).join(' · '), attr: payAttr(p) }); });
       // What did not go straight onto an invoice came in as credit, or as a quote's deposit.
       const credit = G.r2(p.amount - paid.reduce((s, a) => s + G.allocNet(a), 0));
       if (credit > 0.004) { const held = G.isHeld(p);
         ev.push({ kind: 'credit', d: p.date, t: p.createdAt || 0, step: 4.5, i: '💳', amt: credit, title: held ? `Deposit held ${money(credit)} — ${p.method}` : q ? `Deposit ${money(credit)} — ${p.method}` : `Credit ${money(credit)} — ${p.method}`,
-          sub: [q ? `for quote ${G.docNo(q)}` + (held && G.unallocated(p) < credit - 0.004 ? ` · ${money(G.unallocated(p))} still held` : '') : /^Overpayment on (#|invoice dated )/.test(p.note || '') ? p.note : 'paid in advance', p.ref].filter(Boolean).join(' · '), attr: q ? `href="#/quote/${q.id}"` : '' }); }
+          sub: [q ? `for quote ${G.docNo(q)}` + (held && G.unallocated(p) < credit - 0.004 ? ` · ${money(G.unallocated(p))} still held` : '') : /^Overpayment on (#|invoice dated )/.test(p.note || '') ? p.note : 'paid in advance', p.ref].filter(Boolean).join(' · '), attr: payAttr(p) }); }
       al.filter(a => a.kind !== 'paid' && G.allocNet(a) > 0.004).forEach(a => { const inv = invLink(a.invoiceId), x = G.allocNet(a), t = a.at || a.createdAt || 0;
         ev.push({ kind: 'use', d: t ? ymdOf(t) : p.date, t, step: 3.5, i: '↪', amt: x, title: `${a.kind === 'deposit' ? 'Deposit used' : 'Credit used'} ${money(x)}${inv ? ' → Invoice ' + inv.no : ''}`, sub: p.method, attr: inv ? inv.href : '' }); });
     });

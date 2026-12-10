@@ -16,7 +16,7 @@
       <div class="right"><div class="amt t-${G.invTone(i)}">${money(open ? bal : tot)}</div>${G.invBadge(i)}</div></a>`;
   }).join('')}</div>`;
   G.paymentRows = list => `<div class="list">${list.map(p => { const inv = G.get('invoices', p.invoiceId);
-    return `<a class="row" ${inv ? `href="#/invoice/${inv.id}"` : `href="#/customer/${p.customerId}"`}><div class="avatar sm">${p.refund ? '↩' : inv ? '💵' : '💳'}</div><div class="main"><b>${h(G.customer(p.customerId).name)}</b><small>${h(fmtDate(p.date))} · ${h(p.method)}${inv ? ' · inv ' + G.docNo(inv) : ' · credit'}${p.ref ? ' · ' + h(p.ref) : ''}</small></div><span class="amt">${money(p.amount)}</span></a>`; }).join('')}</div>`;
+    return `<a class="row" ${p.refund ? (inv ? `href="#/invoice/${inv.id}"` : `href="#/customer/${p.customerId}"`) : `href="#" data-act="payOpen" data-id="${p.id}"`}><div class="avatar sm">${p.refund ? '↩' : inv ? '💵' : '💳'}</div><div class="main"><b>${h(G.customer(p.customerId).name)}</b><small>${h(fmtDate(p.date))} · ${h(p.method)}${inv ? ' · inv ' + G.docNo(inv) : ' · credit'}${p.ref ? ' · ' + h(p.ref) : ''}</small></div><span class="amt">${money(p.amount)}</span></a>`; }).join('')}</div>`;
   G.expenseRows = list => `<div class="list">${list.map(e => { const j = G.get('jobs', e.jobId);
     return `<div class="row" data-act="editExpense" data-id="${e.id}"><div class="avatar sm">${e.photoId ? '🧾' : '💸'}</div><div class="main"><b>${h(e.vendor || e.category)}</b><small>${h(fmtDate(e.date))} · ${h(e.category)}${e.method ? ' · ' + h(e.method) : ''}${j ? ' · job #' + j.num + ' ' + h(G.customer(j.customerId).name) : ''}${e.photoId ? ' · 🧾 receipt' : ''}</small>${e.note ? `<small class="muted">${h(e.note)}</small>` : ''}</div><span class="amt">${money(e.amount)}</span></div>`; }).join('')}</div>`;
   G.unbilledRows = rows => `<div class="list">${rows.map(r => {
@@ -335,6 +335,31 @@
     G.$('#dpBack').onclick = () => { G.closeSheet(); G.undoable('', putBack); };
     G.$('#dpVoid').onclick = () => { G.closeSheet(); G.undoable('', () => G.voidPayment(p, 'removed from ' + on), { ask: `Void the whole ${money(p.amount)} payment?`, yes: 'Void' }); };
   });
+  // A payment opened from its row (customer's Payments tab, the Payments list; replay Day 1, owner's go of 10 Dec): what it
+  // paid and what is left as credit, and "Void this payment (entered by mistake)" — the same void as the invoice line's ✕
+  // (kept, marked void, in Deleted items; it can be put back). A credit-only payment had no way to be voided before. If any of
+  // it was already used on invoices, the sheet lists those invoices first: they owe again.
+  G.act('payOpen', d => {
+    const p = G.get('payments', d.id); if (!p) return;
+    const used = G.allocsOf(p.id).filter(a => !a.reverses && G.allocNet(a) > 0.004).map(a => ({ inv: G.get('invoices', a.invoiceId), x: G.allocNet(a), kind: a.kind }));
+    const left = G.unallocated(p), q = p.quoteId && G.get('quotes', p.quoteId);
+    const line = u => `<a class="row" href="#/invoice/${u.inv ? u.inv.id : ''}" data-act="payGo" data-href="#/invoice/${u.inv ? u.inv.id : ''}"><div class="avatar sm">${u.kind === 'paid' ? '💵' : '↪'}</div><div class="main"><b>${u.inv ? 'Invoice ' + h(G.docNo(u.inv)) : 'An invoice'}</b><small>${u.kind === 'paid' ? 'paid' : u.kind === 'deposit' ? 'deposit used' : 'credit used'} ${money(u.x)}</small></div></a>`;
+    G.openSheet(`<h2>Payment ${money(p.amount)}</h2>
+      <p class="small">${h(G.customer(p.customerId).name)} · ${h(fmtDate(p.date))} · ${h(p.method || '')}${p.ref ? ' · ' + h(p.ref) : ''}</p>
+      ${p.voided ? `<p class="note">Void${p.voided.why ? ': ' + h(p.voided.why) : ''}. It is in Deleted items.</p>` : `
+      ${used.length ? `<div class="section-h"><h2>Used on</h2></div><div class="list">${used.map(line).join('')}</div>` : ''}
+      ${left > 0.004 ? `<p class="small" id="payLeft"><b>${money(left)}</b> ${q ? `held as the deposit for quote ${h(G.docNo(q))}` : 'is customer credit'}</p>` : ''}
+      <button type="button" class="btn red block mt" id="payVoid">Void this payment (entered by mistake)</button>
+      <p class="small muted">It is kept in Deleted items and can be put back.</p>`}
+      <button type="button" class="btn alt block" data-act="close">Close</button>`);
+    const b = document.getElementById('payVoid'); if (!b) return;
+    b.onclick = () => { G.closeSheet();
+      const owe = used.filter(u => u.inv);
+      G.undoable('', () => G.voidPayment(p, 'entered by mistake'), { yes: 'Void', ask: owe.length
+        ? `Void this ${money(p.amount)} payment? These invoices will owe again: ${owe.map(u => `${G.docNo(u.inv)} (${money(u.x)})`).join(', ')}.${left > 0.004 ? ` The ${money(left)} ${q ? 'deposit' : 'credit'} goes too.` : ''}`
+        : `Void this ${money(p.amount)} payment? The ${money(left)} ${q ? 'deposit' : 'credit'} goes with it.` }); };
+  });
+  G.act('payGo', d => { G.closeSheet(); G.go(d.href); });
   G.act('invMenu', d => {
     const inv = G.get('invoices', d.id);
     const row = (id, icon, t, s, cls = '') => `<div class="row" id="${id}"><div class="avatar sm">${icon}</div><div class="main"><b class="${cls}">${t}</b>${s ? `<small>${s}</small>` : ''}</div></div>`;
