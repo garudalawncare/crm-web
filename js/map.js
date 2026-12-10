@@ -372,23 +372,30 @@
   G.decodePolyline = decode;
   // The road path through pts in this order, for the map: at most 10 stops between ends a call (the cheapest kind), kept per
   // day and order. Returns { path, m, s }.
-  G.roadPath = async function (day, pts, tolls = tollsOff()) {
-    if (pts.length < 2) return { path: pts.map(p => [p.lat, p.lng]), m: 0, s: 0 };
+  const asking = {};   // an order being asked for now: a second ask for it (two redraws in a row) waits for the same answer
+  G.roadPath = function (day, pts, tolls = tollsOff()) {
+    if (pts.length < 2) return Promise.resolve({ path: pts.map(p => [p.lat, p.lng]), m: 0, s: 0 });
     const D = dayStore(day), key = pts.map(pk).join(';') + (tolls ? '|t' : '');
-    if (D.paths[key]) return D.paths[key];
-    const res = { path: [], m: 0, s: 0 };
+    if (D.paths[key] && D.paths[key].legs) return Promise.resolve(D.paths[key]);   // one kept before the legs were asked for is asked again
+    const k = day + '#' + key;
+    return asking[k] || (asking[k] = askPath(D, key, pts, tolls).finally(() => { delete asking[k]; }));
+  };
+  async function askPath(D, key, pts, tolls) {
+    const res = { path: [], m: 0, s: 0, legs: [] };
     for (let a = 0; a < pts.length - 1; a += 11) {
       const seg = pts.slice(a, a + 12);
       G.routeCalls++;
       const out = await routesPost('/directions/v2:computeRoutes', Object.assign({ origin: ll(seg[0]), destination: ll(seg[seg.length - 1]),
         intermediates: seg.slice(1, -1).map(ll), travelMode: 'DRIVE', routingPreference: 'TRAFFIC_UNAWARE' }, tolls ? { routeModifiers: { avoidTolls: true } } : {}),
-        'routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline');
+        'routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.legs.duration,routes.legs.distanceMeters');
       const r = out && out.routes && out.routes[0]; if (!r || !r.polyline) throw fail('noroute', 'Google found no road');
       res.path = res.path.concat(decode(r.polyline.encodedPolyline || '')); res.m += +r.distanceMeters || 0; res.s += secs(r.duration) || 0;
+      // each leg (stop to next stop): the Road line's "still to drive" (replay Day 3)
+      (r.legs || []).forEach(l => res.legs.push({ m: +l.distanceMeters || 0, s: secs(l.duration) || 0 }));
     }
     D.paths[key] = res; G.save();
     return res;
-  };
+  }
 
   // ---------- the map ----------
   // stops: [{ id, lat, lng, name, n, done, end, card }] in drive order. opt: { full } (interactive, with the stop cards) or

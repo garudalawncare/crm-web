@@ -13,7 +13,7 @@
   G.chips = (key, opts, cur) => `<div class="chips">${opts.map(([k, t]) => `<button class="chip ${k === cur ? 'on' : ''}" data-act="filter" data-key="${key}" data-val="${k}">${t}</button>`).join('')}</div>`;
 
   // Build 8: screens a role does not use (the server refuses what they would change anyway). name → permission (G.can).
-  G.LOCK = { settings: 'settings', docset: 'settings', fields: 'settings', leadset: 'settings', mapscheck: 'team', import: 'import', past: 'import', deleted: 'deleted' };
+  G.LOCK = { settings: 'settings', docset: 'settings', fields: 'settings', leadset: 'settings', templates: 'settings', mapscheck: 'team', import: 'import', past: 'import', deleted: 'deleted' };
   const shutFor = (name, crewShut) => crewShut || (G.LOCK[name] && !G.can(G.LOCK[name]));
   G.render = function (keepScroll = true) {
     const parts = (location.hash.replace(/^#\/?/, '') || 'home').split('/');

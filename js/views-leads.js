@@ -295,7 +295,8 @@
         <button class="btn block">Save</button></form>`;
     },
     after(root) { const f = root.querySelector('#leadSetForm'); if (!f) return;
-      f.onsubmit = e => { e.preventDefault(); const fd = new FormData(f), s = S(), lines = k => String(fd.get(k) || '').split('\n').map(x => x.trim()).filter(Boolean).filter((x, i, a) => a.indexOf(x) === i);
+      f.onsubmit = async e => { e.preventDefault(); if (!(await G.unlockSpace('Leads settings'))) return;   // behind the Business settings door (owner, 10 Dec)
+        const fd = new FormData(f), s = S(), lines = k => String(fd.get(k) || '').split('\n').map(x => x.trim()).filter(Boolean).filter((x, i, a) => a.indexOf(x) === i);
         if (fd.get('leadPhotos')) delete s.leadPhotos; else s.leadPhotos = false;
         const hrs = +fd.get('leadReplyHours'); if (hrs > 0) s.leadReplyHours = Math.round(hrs); else delete s.leadReplyHours;
         s.leadSources = lines('leadSources'); s.leadLostReasons = lines('leadLostReasons'); s.leadFactLabels = lines('leadFactLabels');

@@ -30,7 +30,8 @@
       ]) + sec('Setup', [
         ['#/services', '🏷', 'Services & price list', `${G.nOf(G.all('services').length, 'item', 'items')}`],
         ['#/prices', '🏡', 'Price per cut (properties)', 'Update prices for the season'],
-        ['#/settings', '⚙️', 'Business settings', 'Logo, tax, terms, invoice numbers, messages'],
+        ['#/settings', '⚙️', 'Business settings', '🔒 Logo, tax, payment methods, Maps key, terms, invoice numbers'],
+        ['#/templates', '💬', 'Message templates', 'On my way, payment reminder, review request'],
         ['#/docset', '🧾', 'Invoice look (PDF)', 'Header, colours, columns, stamps, payment stub'],
         ['#/reminders', '🔔', 'Reminders', S.notifyMorning ? 'Morning job list at ' + G.fmtTime(S.notifyTime) : 'Off'],
         ['#/leadset', '📥', 'Leads settings', 'Sources, lost reasons, pictures, reply time'],
@@ -110,7 +111,8 @@
         <button class="btn block" data-act="docPreview">📄 Preview with your latest invoice</button>`;
     }
   };
-  const docSave = (k, v) => { const S = G.db().settings; S.doc = Object.assign({}, S.doc || {}, { [k]: v }); G.save(); };
+  const docSave = (k, v) => { if (!G.spaceOpen()) { G.render(); return; }   // behind the Business settings door (owner, 10 Dec): shut meanwhile, nothing saved
+    const S = G.db().settings; S.doc = Object.assign({}, S.doc || {}, { [k]: v }); G.save(); };
   G.act('docSet', d => { docSave(d.k, d.k === 'footerSize' ? +d.val : d.val); G.render(); });
   G.actChange.docTick = el => docSave(el.dataset.k, el.checked);
   G.actChange.docColor = el => docSave('headerColor', el.value);
@@ -166,21 +168,20 @@
         ${G.fld('Business name', 'bizName', S.bizName)}${G.fld('Your name', 'owner', S.owner)}
         <div class="grid2">${G.fld('Phone', 'phone', S.phone, 'tel')}${G.fld('Email', 'email', S.email, 'email')}</div>
         ${G.fld('Address', 'address', S.address)}${G.fld('Website', 'website', S.website)}</div>
-        ${G.spaceOpen() ? `<div class="card"><h3>Tax</h3>
+        <div class="card"><h3>Tax</h3>
         <label class="checkline"><input type="checkbox" name="taxOn" ${!S.taxOff && +S.taxRate > 0 ? 'checked' : ''}> Charge tax</label>
         <p class="small muted">Off: no invoice or quote gets tax. On: every invoice and quote made from now on carries the rate below; one invoice can still be set to no tax on its own. Invoices already issued never change; a draft takes the rate when it is issued.</p>
         <div class="grid2">${G.fld('Tax name (e.g. HST, GST)', 'taxLabel', S.taxLabel || '')}${G.fld('Rate %', 'taxRate', +S.taxRate || '', 'number', 'step="0.001" min="0"')}</div>
-        ${G.fld('HST / business number (shown on invoices)', 'taxNo', S.taxNo)}</div>`
-        : `<div class="card" id="taxLocked"><h3>Tax 🔒</h3><p class="small">${!S.taxOff && +S.taxRate > 0 ? `Charging ${h(S.taxLabel || 'tax')} at ${h(+S.taxRate)}%` : 'Not charging tax'}${S.taxNo ? ' · number ' + h(S.taxNo) : ''}</p>
-          <button type="button" class="btn alt" data-act="spaceUnlock" data-what="Changing the tax">🔓 Unlock to change</button></div>`}
+        ${G.fld('HST / business number (shown on invoices)', 'taxNo', S.taxNo)}
+        <p class="small muted">🔒 A change to the tax asks for ${askWord()} when you save, every time.</p></div>
         <div class="card"><h3>Payment methods you take</h3>
         <p class="small muted">Only these are offered when you record a payment. Payments already recorded keep their method.</p>
         <div class="chips wrap">${G.PAY_METHODS.map(m => `<label class="chip-radio"><input type="checkbox" name="payMethod" value="${h(m)}" ${G.payMethods().includes(m) ? 'checked' : ''}><span>${h(m)}</span></label>`).join('')}</div></div>
         <div class="card"><h3>Maps</h3>
         <label class="checkline"><input type="checkbox" name="googleUse" ${S.googleOff ? '' : 'checked'}> Use Google Maps</label>
         <p class="small muted">Off: nothing is asked of Google on any phone or on the web — no map, no address suggestions, no drive times; Optimize orders stops by straight-line distance. The key below stays saved for when you turn it back on.</p>
-        ${(S.googleKey || !G.spaceOpen()) && !(G.state.keyEdit && G.spaceOpen())
-          ? `<div class="fld"><span>Google Maps key${G.spaceOpen() ? '' : ' 🔒'}</span><div class="key-row"><b class="key-mask">${S.googleKey ? '•••• ' + h(String(S.googleKey).trim().slice(-4)) : 'No key saved'}</b><button type="button" class="btn alt sm" data-act="keyChange">${S.googleKey ? 'Change key' : 'Add key'}</button></div></div>`
+        ${S.googleKey && !G.state.keyEdit
+          ? `<div class="fld"><span>Google Maps key</span><div class="key-row"><b class="key-mask">${S.googleKey ? '•••• ' + h(String(S.googleKey).trim().slice(-4)) : 'No key saved'}</b><button type="button" class="btn alt sm" data-act="keyChange">${S.googleKey ? 'Change key' : 'Add key'}</button></div></div>`
           : G.fld('Google Maps key', 'googleKey', '', 'text', 'autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste the key from your Google Cloud project"')}
         ${G.keyCheckLine()}
         <p class="small muted">Used for the route map, address suggestions and drive times. Empty: no map, and Optimize orders stops by straight-line distance. Every phone of the business uses this key.</p></div>
@@ -194,24 +195,19 @@
         <p class="small muted">Off (recommended): the invoice shows "💳 credit available — Apply" and nothing is used until you tap it.</p>
         ${G.area('Invoice footer / how to pay', 'terms', S.terms)}
         ${G.area('Quote footer', 'quoteTerms', S.quoteTerms)}</div>
-        <div class="card"><h3>Text message templates</h3><p class="small muted">Used by the "On my way" and "Remind" buttons. They open your messages app — nothing is sent automatically. Placeholders: [first_name] [business] [address] [invoice_number] [balance] [email] [due_date]</p>
-        ${G.area('On my way', 'onMyWayText', S.onMyWayText)}
-        ${G.area('Payment reminder', 'reminderText', S.reminderText)}
-        ${G.fld('Google review link', 'reviewLink', S.reviewLink, 'url', 'placeholder="https://g.page/r/…/review"')}
-        ${G.area('Review request ([review_link] is replaced)', 'reviewText', S.reviewText)}
-        <p class="small muted">With a review link set, a ⭐ Review button appears after a job is paid.</p></div>
         <button class="btn block">Save settings</button></form>`;
     },
     after(root) {
       root.querySelector('#setForm').onsubmit = async e => {
         e.preventDefault();
         const S = G.db().settings, fd = new FormData(e.target), keyBefore = String(S.googleKey || '').trim();
-        // The tax card and the Maps key are in the locked space: shut, their boxes are not on the form; a change typed while
-        // it was open is saved only while it is (asked again if it shut meanwhile).
+        // The page is behind the locked space's door (owner, 10 Dec): still open when saving, or asked again. A change to the
+        // tax asks for the code now, every time (always-ask), even with the door open.
+        if (!(await G.unlockSpace('Business settings'))) return;
         const taxHere = fd.has('taxRate'), keyTyped = String(fd.get('googleKey') || '').trim();
         const taxChanged = taxHere && (!!fd.get('taxOn') !== (!S.taxOff && +S.taxRate > 0) || String(fd.get('taxRate')) !== String(+S.taxRate || '')
           || String(fd.get('taxLabel') || '') !== String(S.taxLabel || '') || String(fd.get('taxNo') || '') !== String(S.taxNo || ''));
-        if ((taxChanged || (keyTyped && keyTyped !== keyBefore)) && !(await G.unlockSpace(taxChanged ? 'Changing the tax' : 'Changing the Maps key'))) return;
+        if (taxChanged && !(await G.askNow('Changing the tax'))) return;
         // Invoice / quote numbers can never go back to a number already used.
         const maxInv = Math.max(0, ...G.all('invoices').map(i => +i.num || 0)), maxQ = Math.max(0, ...G.all('quotes').map(q => +q.num || 0));
         if (fd.has('nextInvoice') && +fd.get('nextInvoice') <= maxInv) { G.warn(`Next invoice # must be above ${maxInv} (already used)`); return; }
@@ -231,11 +227,39 @@
       };
       root.querySelector('#logoBtn').onclick = async () => {
         const id = await G.takePhoto(); if (!id) return;
+        // the door's re-check, as every other save here (replay Day 3): the picker can stay open past the 5 minutes
+        if (!(await G.unlockSpace('Business settings'))) { await G.photoDel(id); return; }
         await G.photoPut('logo', await G.photoGet(id)); await G.photoDel(id);
         G.db().settings.hasLogo = true; G.logoSet && G.logoSet(true); G.logoChanged && G.logoChanged(); G.save(); G.render(); G.toast('Logo saved');
       };
       const del = root.querySelector('#logoDel');
-      if (del) del.onclick = async () => { await G.photoDel('logo'); G.db().settings.hasLogo = false; G.logoSet && G.logoSet(false); G.logoChanged && G.logoChanged(); G.save(); G.render(); };
+      if (del) del.onclick = async () => { if (!(await G.unlockSpace('Business settings'))) return; await G.photoDel('logo'); G.db().settings.hasLogo = false; G.logoSet && G.logoSet(false); G.logoChanged && G.logoChanged(); G.save(); G.render(); };
+    }
+  };
+
+  // Message templates (owner, 10 Dec): the texts for "On my way", "Remind" and the review request, out of Business settings
+  // into their own screen, not behind the door. Who can change them does not change: owner and admin (the server refuses
+  // business-settings changes from office), the same record as Business settings.
+  V.templates = {
+    title: 'Message templates', tab: 'more',
+    render() {
+      const S = G.db().settings;
+      return `<form id="tmplForm" data-keep>
+        <div class="card"><p class="small muted">Used by the "On my way" and "Remind" buttons. They open your messages app — nothing is sent automatically. Placeholders: [first_name] [business] [address] [invoice_number] [balance] [email] [due_date]</p>
+        ${G.area('On my way', 'onMyWayText', S.onMyWayText)}
+        ${G.area('Payment reminder', 'reminderText', S.reminderText)}
+        ${G.fld('Google review link', 'reviewLink', S.reviewLink, 'url', 'placeholder="https://g.page/r/…/review"')}
+        ${G.area('Review request ([review_link] is replaced)', 'reviewText', S.reviewText)}
+        <p class="small muted">With a review link set, a ⭐ Review button appears after a job is paid.</p></div>
+        <button class="btn block">Save templates</button></form>`;
+    },
+    after(root) {
+      root.querySelector('#tmplForm').onsubmit = e => {
+        e.preventDefault();
+        const S = G.db().settings, fd = new FormData(e.target);
+        ['onMyWayText', 'reminderText', 'reviewLink', 'reviewText'].forEach(k => { if (fd.has(k)) S[k] = String(fd.get(k) || '').trim(); });
+        G.fixSettings(S); G.save(); G.render(); G.saved(G.$('#tmplForm'));
+      };
     }
   };
 
@@ -375,7 +399,11 @@
           <p class="small muted">Restoring a backup file is for a phone that does not sync.</p></div>`
         : `<div class="card"><h3>Restore</h3><p class="small muted">Replaces everything in the app with the backup file (works with all older versions too).</p>
           <input type="file" id="importFile" accept="application/json,.json"></div>`}
-        <div class="card"><h3>Start over</h3><button class="btn red block" data-act="resetAll">Erase all data</button></div>`;
+        ${G.WEB ? '' : `<div class="card" id="eraseCard"><h3>Erase this device's copy</h3>
+          <p class="small">Erases what is kept on this ${native ? 'phone' : 'device'} — the books, photos and settings — and signs it out. ${G.syncOn && G.syncOn()
+            ? "<b>The server's books are not touched:</b> signing in again brings them back. Changes not sent yet would be lost, so it waits until nothing is waiting."
+            : '<b>This device does not sync, so its copy is the only one.</b> A backup file is saved first.'} It asks you to type ERASE, then for ${askWord()}.</p>
+          <button class="btn red block" data-act="eraseDevice">Erase this device's copy</button></div>`}`;   // owner, 10 Dec: narrowed, renamed; not on the web (Sign out covers it)
     },
     after(root) {
       const ab = root.querySelector('#autoB');
@@ -439,9 +467,36 @@
       .concat(G.all('customers').map(c => [c.name, c.company, c.phone, c.phone2, c.email, c.billingAddress, G.propsOf(c.id).map(p => p.address).join(' | '), G.propsOf(c.id).map(p => p.pricePerCut || '').join(' | '), (c.tags || []).join('; '), G.customerBalance(c.id), G.customerCredit(c.id), G.r2(G.heldDeposits(c.id).reduce((s, p) => s + p.amount, 0)), G.customerLifetime(c.id), G.termLabel(G.custTerm(c.id)), c.notes]));
     G.xlsxExport({ title: 'Customers', base: 'Customers', sheets: [{ name: 'Customers', rows: rows }] });
   });
-  G.act('resetAll', async () => {
-    if (!(await G.confirm('Erase ALL data on this phone?', 'Erase'))) return;
-    if (!(await G.confirm('Are you sure? This cannot be undone. Make a backup first.', 'Yes, erase everything'))) return;
+  // Erase this device's copy (owner, 10 Dec; F-014 discussion): this device only — the server's books are never touched (it
+  // sends nothing). With sync on: refused while anything is waiting to be sent (changes, documents waiting for their number,
+  // photos). Without sync: a backup file first (with photos; encrypted with the backup password if there is one), and nothing
+  // is erased unless it was saved. Then ERASE typed, then the always-ask. Not on the web: it keeps nothing on the computer.
+  const typedErase = () => new Promise(res => { let ok = false;
+    G.openSheet(`<h2>Erase this device's copy</h2><p class="small">This cannot be undone. Type <b>ERASE</b> to go on.</p>
+      <form id="eraseTyped" data-noask>${G.fld('Type ERASE', 'word', '', 'text', 'required autocomplete="off" autocapitalize="characters" spellcheck="false"')}${G.formEnd('Erase')}</form>`, fd => {
+      if (String(fd.get('word') || '').trim() !== 'ERASE') { G.warn('Type ERASE, in capitals, to erase.'); return false; }
+      ok = true; });
+    G.sheetGone(() => res(ok)); });
+  // the same count as Sign out (changes, photos), plus documents still waiting for their number
+  G.eraseWaiting = async () => G.syncOn && G.syncOn() ? (G.syncWaiting ? G.syncWaiting() : 0) + ['invoices', 'quotes', 'jobs'].reduce((n, c) => n + G.all(c).filter(x => x.numberPending && !x.num).length, 0)
+    + (G.photosWaiting ? await G.photosWaiting() : 0) : 0;
+  G.act('eraseDevice', async () => {
+    if (G.WEB) return;
+    if (G.syncOn && G.syncOn()) {
+      const w = await G.eraseWaiting();
+      if (w) { G.warn(`Nothing erased: ${G.nOf(w, 'thing is', 'things are')} still waiting to be sent to the server. Let it sync (More → Account & sync), then erase.`); return; }
+    } else {
+      if (!(await G.confirm("This device does not sync, so its copy is the only one. A backup file is saved first (with photos); nothing is erased unless it is saved.", 'Save the backup', false))) return;
+      const pass = G.db().settings.backupPass || '';
+      if (!pass && !(await G.confirm('No backup password: anyone who gets this file can read all your customers and invoices. Save it unencrypted?', 'Save anyway'))) return;
+      let r = false;
+      try { let data = await G.exportData(true); if (pass) data = await G.encrypt(data, pass);
+        r = await G.saveFile(`garuda-crm-backup-${G.today()}${pass ? '-locked' : ''}-before-erase.json`, data, 'application/json', false, { direct: true }); }
+      catch (e) { r = false; }
+      if (r !== true && r !== 'download') { G.warn('No backup saved, so nothing was erased.'); return; }
+    }
+    if (!(await typedErase())) return;
+    if (!(await G.askNow("Erasing this device's copy"))) return;
     await G.resetAll(); G.go('#/');
   });
 
@@ -506,15 +561,17 @@
   // whole-books exports (Reports → Export everything), the tax card, the Maps key, changing the server, the team's changes
   // and Remove for good. A report's own Excel or PDF stays outside (the owner's decision 4). Unlock: on the phone the
   // fingerprint or face (the phone's own prompt — the app gets only yes or no, never the fingerprint), else the app PIN;
-  // with neither, and on the web, the code from the authenticator app (a code typed in the last 4 minutes counts). Open
-  // for 5 minutes, and shut the moment the app goes to the background.
-  const OPEN_MS = 5 * 60000; let openUntil = 0, closer = null, shutAt = Date.now();
-  G.SPACE = { backup: 'Backup & restore', import: 'Importing from your old app', past: 'Past seasons' };   // whole screens
-  // a code typed since the lock last shut (and still fresh: 4 minutes) is an unlock too — the web asks it once, not twice
-  const codeOpens = () => { const a = G.phone().auth; return !!(G.codeFresh && G.codeFresh() && +a.codeAt + (+a.lag || 0) > shutAt); };
-  G.spaceOpen = () => Date.now() < openUntil || codeOpens();
+  // with neither, and on the web, the code from the authenticator app. Open for 5 minutes, and shut the moment the app goes
+  // to the background. F-014 (replay Day 2, owner's go of 10 Dec): ONLY its own unlock opens it — the code typed to sign in
+  // never does (before, any code typed in the last 4 minutes counted, so for up to 4 minutes after a sign-in with the code
+  // everything locked was open without asking).
+  const OPEN_MS = 5 * 60000; let openUntil = 0, closer = null;
+  // whole screens behind the lock; Business settings and its three sister screens are its door (owner, 10 Dec)
+  G.SPACE = { backup: 'Backup & restore', import: 'Importing from your old app', past: 'Past seasons',
+    settings: 'Business settings', docset: 'Invoice look', fields: 'Custom fields', leadset: 'Leads settings' };
+  G.spaceOpen = () => Date.now() < openUntil;
   const here = () => (location.hash.replace(/^#\/?/, '') || '').split('/')[0];
-  G.spaceClose = () => { const was = openUntil > 0 || codeOpens(); openUntil = 0; shutAt = Date.now(); clearTimeout(closer);
+  G.spaceClose = () => { const was = openUntil > 0; openUntil = 0; clearTimeout(closer);
     if (was && (G.SPACE[here()] || here() === 'settings') && !G.sheetOpen()) G.render(); };
   const opened = () => { openUntil = Date.now() + OPEN_MS; clearTimeout(closer); closer = setTimeout(G.spaceClose, OPEN_MS + 50); return true; };
   document.addEventListener('visibilitychange', () => { if (document.hidden) G.spaceClose(); });
@@ -526,9 +583,9 @@
     catch (e) { return false; } };
   // the app PIN (the same wrong-PIN count and wait as the app lock)
   const pinWait = S => Math.max(0, (+S.pinLockUntil || 0) - Date.now());
-  const askPin = what => new Promise(res => {
+  const askPin = (what, now) => new Promise(res => {
     const S = G.db().settings; let ok = false;
-    G.openSheet(`<h2>Unlock</h2><p class="small">${h(what)} is in the locked space. Type the app PIN to open it for 5 minutes.</p>
+    G.openSheet(`<h2>${now ? 'Your PIN, please' : 'Unlock'}</h2><p class="small">${now ? `${h(what)} needs the app PIN, typed now.` : `${h(what)} is in the locked space. Type the app PIN to open it for 5 minutes.`}</p>
       <form id="spacePin" data-noask>${G.fld('App PIN', 'pin', '', 'password', 'inputmode="numeric" maxlength="6" required autocomplete="off"')}${G.formEnd('Unlock')}</form>`, async (fd, f) => {
       const w = pinWait(S); if (w) { G.warn(`Too many wrong PINs. Try again in ${w > 60000 ? Math.ceil(w / 60000) + ' min' : Math.ceil(w / 1000) + ' s'}.`); return false; }
       if (await G.checkPin(String(fd.get('pin') || ''), S.pinHash)) { S.pinFails = 0; S.pinLockUntil = 0; G.save(); ok = true; return; }
@@ -540,6 +597,8 @@
     const i = G.$('#spacePin [name=pin]'); if (i) try { i.focus(); } catch (e) { /* fine */ }
   });
   const canCode = () => { const a = G.phone().auth; return !!(a && a.access && !a.pending && !a.expired && a.aal === 'aal2' && G.freshCode); };
+  // what the always-ask will ask for here, in words (the tax card, the erase card)
+  const askWord = () => canCode() || G.WEB ? 'the code from your authenticator app' : 'your fingerprint or face, or the app PIN';
   // Can this phone open the locked space at all without an app PIN (a fingerprint or face, or a two-factor sign-in)?
   G.spaceMeans = async () => { if (canCode()) return true; if (G.WEB) return false;
     const N = G.native(), B = N && N.BiometricAuthNative; if (!B) return false;
@@ -557,6 +616,17 @@
     if (canCode()) return (await G.freshCode(what, true)) ? opened() : false;
     G.warn(G.WEB ? `${what} is in the locked space, which opens with the code from your authenticator app: sign in with two-factor first.`
       : `${what} is in the locked space. Set an app PIN first (More → App lock): the locked space then opens with your fingerprint or face, or that PIN.`);
+    return false;
+  };
+  // Always-ask (owner, 10 Dec): tax, team and erase ask at the moment of the change, even inside an open window — the
+  // authenticator code wherever this sign-in has two-factor (always on the web); on a phone with no two-factor sign-in (no
+  // sync), the fingerprint or face, else the app PIN. It never opens the window by itself.
+  G.askNow = async what => {
+    if (canCode()) return G.freshCode(what, true);
+    if (!G.WEB) { const S = G.db().settings, b = await bioOk(what, !!S.pinHash);
+      if (b) return true; if (S.pinHash) return askPin(what, true); if (b === false) return false; }
+    G.warn(G.WEB ? `${what} needs the code from your authenticator app: sign in with two-factor first.`
+      : `${what} needs your fingerprint or face, or the app PIN. Set an app PIN first (More → App lock).`);
     return false;
   };
   G.spaceCard = what => `<div class="card lock-card"><h3>🔒 ${h(what)} is locked</h3>
@@ -665,12 +735,13 @@
     G.openSheet(`<h2>${isNew ? 'New field' : 'Edit field'}</h2><form>
       ${G.fld('Label *', 'label', f.label, 'text', 'required')}
       <div class="grid2">${G.sel('For', 'entity', f.entity, ENT)}${G.sel('Type', 'type', f.type, TYPES)}</div>
-      ${G.formEnd('Save', isNew ? '' : '<button type="button" class="btn red" id="delF">Delete</button>')}</form>`, fd => {
+      ${G.formEnd('Save', isNew ? '' : '<button type="button" class="btn red" id="delF">Delete</button>')}</form>`, async fd => {
+      if (!(await G.unlockSpace('Custom fields'))) return false;   // behind the Business settings door (owner, 10 Dec)
       Object.assign(f, { label: fd.get('label').trim(), entity: fd.get('entity'), type: fd.get('type') });
       if (isNew) { f.id = G.uid(); S.customFields.push(f); }
       G.save(); G.render();
     });
-    const del = G.$('#delF'); if (del) del.onclick = () => { G.closeSheet(); G.undoable('Field deleted', () => { S.customFields = S.customFields.filter(x => x.id !== f.id); }, { ask: 'Delete this custom field?', yes: 'Delete' }); };
+    const del = G.$('#delF'); if (del) del.onclick = async () => { if (!(await G.unlockSpace('Custom fields'))) return; G.closeSheet(); G.undoable('Field deleted', () => { S.customFields = S.customFields.filter(x => x.id !== f.id); }, { ask: 'Delete this custom field?', yes: 'Delete' }); };
   });
 
   // Timesheets: hours per week, per job, with export.

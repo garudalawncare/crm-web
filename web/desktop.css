@@ -19,6 +19,10 @@ html.web-out .tabbar,html.web-out .websidebar,html.web-out #searchBtn,html.web-o
   html.web .tabbar{display:none}
   html.web body{padding-left:232px}
   html.web.web-out body{padding-left:0}
+  /* the visit page's action bar and the selection bar (replay Day 3, owner 10 Dec): after the left menu, at the bottom edge (no tab bar here) */
+  html.web:not(.web-out) .bottom-bar,html.web:not(.web-out) .sel-bar{left:232px;bottom:0}
+  /* …and the toast rises above that bar while one shows (it covered the bar's middle for its 3–6 s) */
+  html.web body:has(.bottom-bar) .toast,html.web body.has-sel .toast{bottom:96px}
   html.web .websidebar{display:flex;flex-direction:column;gap:var(--s1);position:fixed;top:0;left:0;bottom:0;width:232px;z-index:30;overflow-y:auto;background:#fff;border-right:1px solid var(--line);padding:var(--s3) var(--s2)}
   .ws-brand{display:flex;flex-direction:column;padding:var(--s1) var(--s2) var(--s3)}
   .ws-brand b{font-size:var(--fs-title);color:var(--green)}

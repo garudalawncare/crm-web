@@ -153,7 +153,7 @@
         const go = (rep, preset) => `href="#/reports/${rep}" data-set-filter="rep:${preset}"`;
         const snap = `<div class="section-h"><h2>${h(G.parse(t).toLocaleDateString('en-CA', { month: 'long' }))} so far</h2></div><div class="stats">
           ${stat('Invoiced (incl. tax)', sum(m.invs, i => G.calcDoc(i).total), go('invoices', 'this_month'))}
-          ${stat('Received', m.recv, go('payments', 'this_month'))}
+          ${stat('Cash received (credit included)', m.recv, go('payments', 'this_month'))}
           ${stat('Expenses (excl. ' + G.taxName() + ')', m.exp, go('expenses', 'this_month'))}
           ${stat('Profit (excl. ' + G.taxName() + ')', m.profit, go('summary', 'this_month'), '', m.profit < 0)}
           ${stat(`Unpaid invoices · ${owing.length}`, ow, `href="#/reports/aging"`, '', owing.some(i => G.invStatus(i) === 'overdue'))}
@@ -199,8 +199,8 @@
     const tot = sum(ps, p => +p.amount || 0), invNum = p => { const i = p.invoiceId && G.get('invoices', p.invoiceId); return i ? G.docNo(i) : 'credit'; };
     const methods = Object.entries(by).map(([m, xs]) => ({ m, xs, t: sum(xs, p => +p.amount || 0) })).sort((a, b) => b.t - a.t);
     setExport(`payment-report-${rg.from}-${rg.to}`, [['Date', 'Customer', 'Method', 'Invoice', 'Amount', 'Note']].concat(ps.map(p => [p.date, G.customer(p.customerId).name, p.method, invNum(p), +p.amount || 0, p.note || p.ref || ''])).concat([[''], ['Method', 'Payments', 'Amount']], methods.map(x => [x.m, x.xs.length, x.t])),
-      { summary: [['Payments', String(ps.length)], ['Received', money(tot)]].concat(methods.slice(0, 2).map(x => [x.m, money(x.t)])) });
-    return rangeBar() + `<div class="stats">${stat(`Received · ${ps.length} payment${ps.length === 1 ? '' : 's'}`, tot, drillable('pr_all', () => ({ title: 'Payments received', rows: payRows(ps) })))}</div>
+      { summary: [['Payments', String(ps.length)], ['Cash received (credit included)', money(tot)]].concat(methods.slice(0, 2).map(x => [x.m, money(x.t)])) });
+    return rangeBar() + `<div class="stats">${stat(`Cash received (credit included) · ${ps.length} payment${ps.length === 1 ? '' : 's'}`, tot, drillable('pr_all', () => ({ title: 'Payments received', rows: payRows(ps) })))}</div>
       ${methods.length ? `<div class="section-h"><h2>By method</h2></div><div class="list">${methods.map((x, k) => `<a class="row" ${drillable('pr_m' + k, () => ({ title: 'Paid by ' + x.m, rows: payRows(x.xs) }))}><div class="main"><b>${h(x.m)}</b><small>${x.xs.length} payment${x.xs.length === 1 ? '' : 's'}</small></div><span class="amt">${money(x.t)}</span></a>`).join('')}</div>
       <div class="section-h"><h2>All payments</h2></div><div class="list">${ps.slice(0, 500).map(p => `<a class="row" href="${p.invoiceId ? '#/invoice/' + p.invoiceId : '#/customer/' + p.customerId}"><div class="main"><b>${h(G.customer(p.customerId).name)}</b><small>${h(G.fmtDateY(p.date))} · ${h(p.method || '')} · ${h(invNum(p))}</small></div><span class="amt">${money(p.amount)}</span></a>`).join('')}</div>` : G.empty('No payments in this period.')}`;
   };
@@ -236,11 +236,11 @@
     const t = G.today(), ws = G.addDays(t, -((G.dow(t) + 6) % 7)), we = G.addDays(ws, 6), ps = G.addDays(ws, -7), pe = G.addDays(ws, -1);
     const a = totalsFor(ws, we), b = totalsFor(ps, pe);
     const overdue = G.all('invoices').filter(i => G.invStatus(i) === 'overdue'), od = sum(overdue, G.balanceOf);
-    setExport(`week-${ws}`, [['Measure', 'This week', 'Last week'], ['Invoiced (excl. ' + G.taxName() + ')', a.sales, b.sales], ['Received', a.recv, b.recv], ['Expenses (excl. ' + G.taxName() + ')', a.exp, b.exp], ['Overdue now', od, '']], { sub: 'Week of ' + G.fmtDateY(ws) + ' vs the week before' });
+    setExport(`week-${ws}`, [['Measure', 'This week', 'Last week'], ['Invoiced (excl. ' + G.taxName() + ')', a.sales, b.sales], ['Cash received (credit included)', a.recv, b.recv], ['Expenses (excl. ' + G.taxName() + ')', a.exp, b.exp], ['Overdue now', od, '']], { sub: 'Week of ' + G.fmtDateY(ws) + ' vs the week before' });
     return `<p class="small muted pad-l">Week of ${h(G.fmtShort(ws))} vs the week before. Tap a number to see what's behind it.</p>
       <div class="stats">
         ${stat('Invoiced (excl. ' + G.taxName() + ')', a.sales, drillable('wk_sales', () => ({ title: 'Invoiced this week', rows: invRows(a.invs) })), delta(a.sales, b.sales))}
-        ${stat('Received', a.recv, drillable('wk_recv', () => ({ title: 'Received this week', rows: payRows(a.pays) })), delta(a.recv, b.recv))}
+        ${stat('Cash received (credit included)', a.recv, drillable('wk_recv', () => ({ title: 'Cash received this week', rows: payRows(a.pays) })), delta(a.recv, b.recv))}
         ${stat('Expenses (excl. ' + G.taxName() + ')', a.exp, drillable('wk_exp', () => ({ title: 'Expenses this week', rows: expRows(a.exps) })), delta(a.exp, b.exp))}
         ${stat(`Overdue now · ${overdue.length}`, od, drillable('wk_od', () => ({ title: 'Overdue invoices', rows: invRows(overdue, G.balanceOf) })), '', od > 0)}
       </div>
@@ -259,11 +259,11 @@
     else { for (let d = rg.from; d <= rg.to; d = G.addDays(d, 7)) { const e = G.addDays(d, 6) < rg.to ? G.addDays(d, 6) : rg.to; buckets.push([d, e, spanText(d, e)]); } }
     const tr = buckets.map(([f, t, l]) => { const x = totalsFor(f < rg.from ? rg.from : f, t); return { l, inc: x.recv, out: r2(x.exp + x.itc), f: f < rg.from ? rg.from : f, t }; });
     const max = Math.max(1, ...tr.map(x => Math.max(x.inc, x.out)));
-    setExport(`profit-${rg.from}-${rg.to}`, [['Measure', rg.label, 'Previous period'], ['Sales invoiced (excl. ' + G.taxName() + ')', a.sales, b.sales], ['Cash received', a.recv, b.recv], ['Expenses (excl. ' + G.taxName() + ')', a.exp, b.exp], ['Labour', a.lab, b.lab], ['Profit', a.profit, b.profit], [G.taxName() + ' charged', a.tax, b.tax], [G.taxName() + ' paid (ITCs)', a.itc, b.itc], ['Net ' + G.taxName() + ' to remit', r2(a.tax - a.itc), r2(b.tax - b.itc)]]
-      .concat([['', '', ''], ['Period', 'Received', 'Expenses incl. tax']], tr.map(x => [x.l, x.inc, x.out])));
+    setExport(`profit-${rg.from}-${rg.to}`, [['Measure', rg.label, 'Previous period'], ['Sales invoiced (excl. ' + G.taxName() + ')', a.sales, b.sales], ['Cash received (credit included)', a.recv, b.recv], ['Expenses (excl. ' + G.taxName() + ')', a.exp, b.exp], ['Labour', a.lab, b.lab], ['Profit', a.profit, b.profit], [G.taxName() + ' charged', a.tax, b.tax], [G.taxName() + ' paid (ITCs)', a.itc, b.itc], ['Net ' + G.taxName() + ' to remit', r2(a.tax - a.itc), r2(b.tax - b.itc)]]
+      .concat([['', '', ''], ['Period', 'Cash received (credit included)', 'Expenses incl. tax']], tr.map(x => [x.l, x.inc, x.out])));
     return rangeBar(true) + `<div class="stats">
         ${stat('Sales invoiced (excl. ' + G.taxName() + ')', a.sales, drillable('s_sales', () => ({ title: 'Sales invoiced', rows: invRows(a.invs) })), delta(a.sales, b.sales))}
-        ${stat('Cash received', a.recv, drillable('s_recv', () => ({ title: 'Cash received', rows: payRows(a.pays) })), delta(a.recv, b.recv))}
+        ${stat('Cash received (credit included)', a.recv, drillable('s_recv', () => ({ title: 'Cash received (credit included)', rows: payRows(a.pays) })), delta(a.recv, b.recv))}
         ${stat('Expenses (excl. ' + G.taxName() + ')', a.exp, drillable('s_exp', () => ({ title: 'Expenses', rows: expRows(a.exps) })), delta(a.exp, b.exp))}
         ${stat('Profit (sales − expenses − labour)', a.profit, drillable('s_profit', () => ({ title: 'Profit', rows: invRows(a.invs).concat(expRows(a.exps, e => -r2((+e.amount || 0) - (+e.tax || 0))), timeRows(a.ts).map(r => Object.assign(r, { amount: -r.amount }))) })), delta(a.profit, b.profit), a.profit < 0)}
       </div>
@@ -271,12 +271,12 @@
       <div class="section-h"><h2>${h(G.taxName())} for this period</h2></div>
       <div class="list">
         <a class="row" ${drillable('s_tax', () => ({ title: G.taxName() + ' charged', rows: invRows(a.invs, i => G.calcDoc(i).tax) }))}><div class="main"><b>${h(G.taxName())} charged on invoices</b></div><span class="amt">${money(a.tax)}</span></a>
-        <a class="row" ${drillable('s_itc', () => ({ title: G.taxName() + ' paid on expenses (subtracted)', rows: expRows(a.exps, e => -(+e.tax || 0)) }))}><div class="main"><b>${h(G.taxName())} paid on expenses (ITCs)</b></div><span class="amt">${money(-a.itc)}</span></a>
+        ${G.taxNow() > 0 || a.itc ? `<a class="row" ${drillable('s_itc', () => ({ title: G.taxName() + ' paid on expenses (subtracted)', rows: expRows(a.exps, e => -(+e.tax || 0)) }))}><div class="main"><b>${h(G.taxName())} paid on expenses (ITCs)</b></div><span class="amt">${money(-a.itc)}</span></a>` : ''}
         <div class="row"><div class="main"><b>Net ${h(G.taxName())} to remit</b><small>Estimate — confirm with your accountant</small></div><span class="amt">${money(a.tax - a.itc)}</span></div></div>
       <div class="section-h"><h2>Money in vs out</h2></div>
       <div class="card chart">${tr.map((x, i) => `<div class="bar-row" ${drillable('s_tr' + i, () => ({ title: `Money in − out · ${x.l}`, rows: payRows(Q.pays(x.f, x.t)).concat(expRows(Q.exps(x.f, x.t), e => -(+e.amount || 0))) }))}><span>${h(x.l)}</span>
         <div class="bars"><i class="in" style="width:${x.inc / max * 100}%"></i><i class="out" style="width:${x.out / max * 100}%"></i></div><span class="v">${x.inc || x.out ? money(x.inc - x.out) : ''}</span></div>`).join('')}
-        <div class="legend"><span><i class="in"></i> Received</span><span><i class="out"></i> Expenses</span><span>Number = net · tap a row</span></div></div>`;
+        <div class="legend"><span><i class="in"></i> Cash received</span><span><i class="out"></i> Expenses</span><span>Number = net · tap a row</span></div></div>`;
   };
 
   // ---- job profit ----
@@ -544,7 +544,8 @@
     const B = [['Not due', x => x.late <= 0], ['1–30 days', x => x.late > 0 && x.late <= 30], ['31–60 days', x => x.late > 30 && x.late <= 60], ['61–90 days', x => x.late > 60 && x.late <= 90], ['90+ days', x => x.late > 90]];
     setExport(`aging-${asOf}`, [['Invoice', 'Customer', 'Issued', 'Due', 'Days late', 'Balance', 'Reminders sent', 'Customer avg days to pay']].concat(open.map(x => [x.i.num, G.customer(x.i.customerId).name, x.i.issued, x.i.due, x.late, x.bal, (x.i.reminders || []).length, avgDays(x.i.customerId) == null ? '' : avgDays(x.i.customerId)])), { sub: 'As of ' + G.fmtDateY(asOf), summary: [['Invoices owing', String(open.length)], ['Total owing', money(sum(open, x => x.bal))], ['Late', money(sum(open.filter(x => x.late > 0), x => x.bal))]] });
     return `${G.fld('As of', 'agingAsOf', asOf, 'date', 'data-act-change="agingAsOf"')}
-      <div class="aging">${B.map(([l, f], n) => { const xs = open.filter(f), tot = sum(xs, x => x.bal); return `<div class="${tot ? 'tone t-' + G.agingTone(n) : ''}" ${drillable('ag' + n, () => ({ title: `Owing ${l}`, rows: xs.map(x => ({ href: `#/invoice/${x.i.id}`, icon: '🧾', title: `${G.docNo(x.i)} · ${G.customer(x.i.customerId).name}`, sub: x.late ? x.late + ' days late' : 'not due', amount: x.bal })) }))}><small>${l}</small><b>${G.moneyShort(tot)}</b></div>`; }).join('')}</div>
+      <div class="aging">${B.map(([l, f], n) => { const xs = open.filter(f), tot = sum(xs, x => x.bal); return `<div class="${tot ? 'tone t-' + G.agingTone(n) : ''}" ${drillable('ag' + n, () => ({ title: `Owing ${l}`, rows: xs.map(x => ({ href: `#/invoice/${x.i.id}`, icon: '🧾', title: `${G.docNo(x.i)} · ${G.customer(x.i.customerId).name}`, sub: x.late ? x.late + ' days late' : 'not due', amount: x.bal })) }))}><small>${l}</small><b>${G.WEB ? money(tot) : G.moneyShort(tot)}</b></div>`; }).join('')}</div>
+      ${open.length ? `<p class="aging-total" id="agingTotal"><b>Total owing ${money(sum(open, x => x.bal))}</b> · late ${money(sum(open.filter(x => x.late > 0), x => x.bal))}</p>` : ''}
       ${open.length ? `<div class="list">${open.map(x => { const c = G.customer(x.i.customerId), ad = avgDays(c.id); return `<a class="row" href="#/invoice/${x.i.id}"><div class="main"><b>${h(c.name)}</b><small>${G.docNo(x.i)} · ${x.late ? `<span class="red-t">${G.nOf(x.late, 'day late', 'days late')}</span>` : 'not due'}${(x.i.reminders || []).length ? ' · ' + x.i.reminders.length + ' reminder' + (x.i.reminders.length > 1 ? 's' : '') : ''}${ad != null ? ' · pays in ~' + ad + ' days' : ''}</small></div><span class="amt ${x.late ? 'owe' : ''}">${money(x.bal)}</span></a>`; }).join('')}</div>` : G.empty('Nothing owing as of this date 🎉')}`;
   };
   G.actChange.agingAsOf = el => { G.state.filter.agingAsOf = el.value; G.render(); };
@@ -696,6 +697,7 @@
     const T = totalsFor(rg.from, rg.to), P = rg.all ? null : totalsFor(rg.pFrom, rg.pTo), L = rg.all ? null : totalsFor(ly.from, ly.to);
     const invoiced = i => G.calcDoc(i).total, collected = i => Math.min(G.paidOn(i), invoiced(i));
     const inv = sum(T.invs, invoiced), col = sum(T.invs, collected), rate = pctOf(col, inv);
+    const heldCredit = sum(G.all('customers'), c => G.customerCredit(c.id) || 0);   // the note under "Paid on these invoices" (replay Day 3)
     const owing = G.all('invoices').filter(i => G.isOpenInv(i) && G.balanceOf(i) > 0), owe = sum(owing, G.balanceOf), over = owing.filter(i => G.invStatus(i) === 'overdue'), overAmt = sum(over, G.balanceOf);
     const tabs = `<div class="tabs small-tabs">${[['insights', 'Insights'], ['customers', 'Customers'], ['ledger', 'Ledger']].map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" data-act="tab" data-key="health" data-val="${k}">${l}</button>`).join('')}</div>`;
     const custs = custHealth(rg.from, rg.to);
@@ -711,7 +713,7 @@
       && (!q || (l.cust + ' ' + l.it.desc + ' #' + l.i.num).toLowerCase().includes(q));
     const shown = lines.filter(lineOk);
     // ----- exports: Summary, Customers, Ledger -----
-    const summary = [['Invoiced (incl. tax)', money(inv)], ['Collected', money(col)], ['Collection rate', rate + '%'], ['Outstanding now', money(owe)], ['  of which overdue', money(overAmt)],
+    const summary = [['Invoiced (incl. tax)', money(inv)], ['Paid on these invoices', money(col)], ['Collection rate', rate + '%'], ['Outstanding now', money(owe)], ['  of which overdue', money(overAmt)],
       ['Sales (excl. ' + G.taxName() + ')', money(T.sales)], ['Expenses (excl. ' + G.taxName() + ')', money(T.exp)], ['Profit (excl. ' + G.taxName() + ')', money(T.profit)]];
     const custSheet = [['Customer', 'Spent (excl. ' + G.taxName() + ')', 'Owes now', 'Average days to pay', 'Labels']].concat(custs.slice().sort((a, b) => b.spent - a.spent).map(r => [r.c.name, r.spent, r.owe, r.avgPay == null ? '' : r.avgPay, r.tags.map(x => x[0]).join(', ')]));
     const ledSheet = [['Date', 'Invoice #', 'Customer', 'Item', 'Amount', 'Status']].concat(shown.map(l => [l.date, l.i.num, l.cust, l.it.desc, l.amt, G.invLabel(l.i)]));
@@ -762,12 +764,12 @@
     const bars = (rows, mx) => rows.map(([l, v, sub]) => `<div class="hrow"><div class="hlab"><span>${h(l)}</span><b>${money(v)}</b></div><div class="bar"><i style="width:${Math.max(2, v / mx * 100)}%"></i></div>${sub ? `<small class="muted">${h(sub)}</small>` : ''}</div>`).join('');
     return head + `<div class="stats">
         ${card('Invoiced (incl. tax)', inv, pInv, lInv, drillable('h_inv', () => ({ title: 'Invoiced', rows: invRows(T.invs, invoiced) })))}
-        ${card('Collected', col, P ? sum(P.invs, collected) : null, L ? sum(L.invs, collected) : null, drillable('h_col', () => ({ title: 'Collected on these invoices', rows: invRows(T.invs, collected) })))}
+        ${card('Paid on these invoices', col, P ? sum(P.invs, collected) : null, L ? sum(L.invs, collected) : null, drillable('h_col', () => ({ title: 'Collected on these invoices', rows: invRows(T.invs, collected) })))}
         ${card('Outstanding now', owe, null, null, drillable('h_owe', () => ({ title: 'Outstanding', rows: invRows(owing, G.balanceOf) })), over.length > 0)}
         <a class="stat ${rate >= 85 ? 'good' : 'warn'}"><b>${rate}%</b><span>Collection rate</span>${(() => { const pt = (b, has, l) => has ? `<span class="dl"><span class="delta ${rate >= b ? 'up' : 'down'}">${rate > b ? '▲' : rate < b ? '▼' : '='} ${Math.abs(rate - b)} pts</span><small>${l}</small></span>` : ''; const o = pt(pRate, pInv > 0, 'vs before') + pt(lRate, lInv > 0, 'vs last year'); return o ? `<span class="delta-pair">${o}</span>` : ''; })()}</a>
         ${card('Expenses (excl. ' + G.taxName() + ')', T.exp, P ? P.exp : null, L ? L.exp : null, drillable('h_exp', () => ({ title: 'Expenses', rows: expRows(T.exps) })))}
         ${card('Profit (excl. ' + G.taxName() + ')', T.profit, P ? P.profit : null, L ? L.profit : null, '', T.profit < 0)}
-      </div>
+      </div>${heldCredit > 0.004 ? `<p class="small muted pad-l">Paid on these invoices: what came in on the period's invoices, up to each invoice's total. Not counted: ${money(heldCredit)} your customers hold as credit now (Cash received counts it).</p>` : ''}
       ${over.length ? `<p class="small red-t pad-l">${money(overAmt)} of the outstanding is overdue (${over.length} invoice${over.length === 1 ? '' : 's'}).</p>` : ''}
       <div class="section-h"><h2>Chase · owes money, no service in ${CHASE_DAYS}+ days</h2></div>
       ${chase.length ? `<div class="list">${chase.slice(0, 10).map(x => `<a class="row" href="#/customer/${x.r.cid}"><div class="main"><b>${h(x.r.c.name)}</b><small>${x.last ? 'last service ' + h(G.fmtShort(x.last)) + ' · ' + G.nDays(G.daysBetween(x.last, t)) + ' ago' : 'no service on record'}</small></div><span class="amt owe">${money(x.r.owe)}</span></a>`).join('')}</div>` : G.empty('Nobody to chase ✓')}

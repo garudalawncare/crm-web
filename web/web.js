@@ -149,7 +149,7 @@
     ['#/expenses', '💸', 'Expenses', ['expenses']],
     ['#/reports', '📊', 'Reports', ['reports']],
     ['#/team', '🧑‍🤝‍🧑', 'Team', ['team', 'teamdeletes', 'held'], () => G.syncOn() && ['owner', 'admin'].includes(G.role())],   // stage W6
-    ['#/settings', '⚙️', 'Settings', ['settings', 'docset', 'leadset', 'fields', 'reminders'], () => G.can('settings')],
+    ['#/settings', '⚙️', 'Settings', ['settings', 'docset', 'leadset', 'fields', 'reminders', 'templates'], () => G.can('settings')],
     ['#/more', '☰', 'More', []]
   ];
   const shown = () => NAV.filter(x => !x[4] || x[4]());   // Team and Settings for the roles that use them

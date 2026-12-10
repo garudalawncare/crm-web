@@ -44,6 +44,9 @@
   G.act('visitTick', d => { const v = G.get('visits', d.id); if (!v || v.status !== 'scheduled') return;
     if (G.ticked.has(v.id)) G.ticked.delete(v.id); else G.ticked.add(v.id); G.render(); });
   G.act('selClear', () => { G.ticked.clear(); G.render(); });
+  G.act('selDay', d => { const todo = G.visitsOn(d.val).filter(v => v.status === 'scheduled');
+    if (todo.length && todo.every(v => G.ticked.has(v.id))) todo.forEach(v => G.ticked.delete(v.id)); else todo.forEach(v => G.ticked.add(v.id));
+    G.render(); });
   G.act('selReschedule', () => { const ids = [...G.ticked]; if (ids.length) G.actions.reschedule({ ids }); });
   // The action bar: shown while one or more scheduled visits are ticked (stale ticks — a visit done or gone — drop out).
   G.selBar = () => {
@@ -919,27 +922,46 @@
   // The order logic is unchanged: nearest next stop, then 2-opt swaps while they shorten the day, counting the way to the End.
   // Finished stops keep their place at the top; stops without a saved location go last.
   const pathCost = (start, pts, end, cost) => { let c = 0, cur = start; pts.forEach(p => { if (cur) c += cost(cur, p); cur = p; }); if (end && cur) c += cost(cur, end); return c; };
-  const pathKm = (start, pts, end) => pathCost(start, pts, end, dist);
-  function bestOrder(start, pts, end, cost = dist) {
+  // The order (replay Day 3, owner 10 Dec): several starting orders — the nearest next stop from the start, the same from
+  // each stop taken first, and the order on screen — each improved by 2-opt (reverse a stretch) and by moving one stop to
+  // another place, while either shortens the day. The quickest wins; the order on screen wins a tie, so an order is never
+  // replaced by one that is not quicker. Drive times are often lopsided (avoiding tolls, one-way streets): the move-one-stop
+  // step and the extra starts are what keep such a day from zig-zagging.
+  function bestOrder(start, pts, end, cost = dist, keep = false) {
     const n = pts.length; if (n < 2) return pts.map((_, i) => i);
     const total = o => pathCost(start, o.map(i => pts[i]), end, cost);
     const nn = first => { const left = pts.map((_, i) => i), o = []; let cur = first == null ? start : pts[first];
       if (first != null) { o.push(first); left.splice(left.indexOf(first), 1); }
       while (left.length) { left.sort((a, b) => cost(cur, pts[a]) - cost(cur, pts[b])); const k = left.shift(); o.push(k); cur = pts[k]; }
       return o; };
-    const twoOpt = o => { let best = total(o), improved = true, guard = 0;
-      while (improved && guard++ < 200) { improved = false;
-        for (let a = 0; a < n - 1; a++) for (let b = a + 1; b < n; b++) {
+    const improve = o => { let best = total(o), improved = true, guard = 0;
+      while (improved && guard++ < 100) { improved = false;
+        for (let a = 0; a < n - 1; a++) for (let b = a + 1; b < n; b++) {   // 2-opt: reverse o[a..b]
           const t = o.slice(0, a).concat(o.slice(a, b + 1).reverse(), o.slice(b + 1)), c = total(t);
-          if (c < best - 1e-9) { o = t; best = c; improved = true; }
-        } }
+          if (c < best - 1e-9) { o = t; best = c; improved = true; } }
+        for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) {   // move one stop: o[a] taken out, put back at place b
+          if (a === b) continue;
+          const t = o.slice(); const [x] = t.splice(a, 1); t.splice(b, 0, x); const c = total(t);
+          if (c < best - 1e-9) { o = t; best = c; improved = true; } } }
       return o; };
-    const tries = start ? [nn(null)] : pts.map((_, i) => nn(i));   // no known start: try each stop first
-    return tries.map(twoOpt).reduce((a, b) => (total(b) < total(a) ? b : a));
+    const here = pts.map((_, i) => i);
+    const seeds = (keep ? [here] : []).concat(start ? [nn(null)] : [], pts.map((_, i) => nn(i)));
+    let best = null, bestCost = Infinity;
+    seeds.forEach(sd => { const o = improve(sd), c = total(o); if (c < bestCost - 1e-9) { best = o; bestCost = c; } });
+    return best;
   }
   G.routeBestOrder = bestOrder;   // for tests
   const km = x => (x < 10 ? x.toFixed(1) : String(Math.round(x)));
   const mins = sec => { const m = Math.round(sec / 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`; };
+  // What the day was last optimized for (replay Day 3, owner 10 Dec): the day, the toll box, where it starts and ends — kept on
+  // each stop Optimize put in order (v.optWith), so it travels with the visits. A stop added to the route since, a toll box
+  // ticked or a start or end place changed leaves a to-do stop without it: the Optimize button lights up. Removing a stop,
+  // moving one by hand, completing or skipping one change nothing here.
+  const endKey = e => !e ? '-' : e.here ? 'here' : `${e.kind}:${(+e.lat || 0).toFixed(4)},${(+e.lng || 0).toFixed(4)}`;
+  G.optKey = day => { const E = G.routeEnds(); return `${day}|${G.db().settings.avoidTolls ? 'tolls-off' : ''}|${endKey(E.start)}|${endKey(E.end)}`; };
+  G.routeNeedsOpt = day => { const k = G.optKey(day); return routeParts(G.visitsOn(day)).route.filter(v => v.status === 'scheduled').some(v => v.optWith !== k); };
+  // the route as it stands (its stops in order, and what it is optimized for): the Optimize message shows only while unchanged
+  const routeSig = day => routeParts(G.visitsOn(day)).route.map(v => v.id + (v.status === 'scheduled' ? '' : '✓')).join(',') + '|' + G.optKey(day);
   G.act('optimizeRoute', async () => {
     const day = G.state.day || G.today(), { route } = routeParts(G.visitsOn(day));
     const done = route.filter(v => v.status !== 'scheduled'), todo = route.filter(v => v.status === 'scheduled');
@@ -959,19 +981,20 @@
     const S0 = start ? all[0] : null, P = all.slice(start ? 1 : 0, (start ? 1 : 0) + pts.length), E0 = end ? all[all.length - 1] : null;
     let tbl = null, why = null;
     if (pts.length > 1 || S0 || E0) { G.toast('Getting drive times…'); try { tbl = await G.roadTable(day, all); } catch (e) { why = e; } }
-    const cost = tbl ? (a, b) => tbl.sec[a._i][b._i] : dist, road = (a, b) => tbl.m[a._i][b._i] / 1000;
-    const o = bestOrder(S0, P, E0, cost), after = o.map(i => P[i]);
-    done.concat(o.map(i => withPt[i]), without).forEach((v, i) => { v.order = i; });
+    const cost = tbl ? (a, b) => tbl.sec[a._i][b._i] : dist;
+    const o = bestOrder(S0, P, E0, cost, true), now = pathCost(S0, o.map(i => P[i]), E0, cost), was = pathCost(S0, P, E0, cost);
+    const better = now < was - (tbl ? 1 : 0.001);   // at least a second (by road) or a metre (straight line) quicker
+    const keyNow = G.optKey(day);
+    done.concat((better ? o : P.map((_, i) => i)).map(i => withPt[i]), without).forEach((v, i) => { v.order = i; v.optWith = keyNow; });
     const n = `${withPt.length} stop${withPt.length > 1 ? 's' : ''}`, extra = `${!start ? ' · start not known, so the best first stop was chosen' : ''}${without.length ? ` · ${without.length} without a location at the end` : ''}`;
+    const tolls = G.db().settings.avoidTolls ? ' · avoiding toll roads' : '';
+    // The message reports only the change; the day's figure is the Road line (one figure, replay Day 3).
     let text;
-    if (tbl) {
-      const sNow = pathCost(S0, after, E0, cost), sWas = pathCost(S0, P, E0, cost), kNow = pathCost(S0, after, E0, road);
-      text = `Optimized ${n} by drive time · ${km(kNow)} km on the road · about ${mins(sNow)} driving${sWas - sNow > 30 ? ` (was ${mins(sWas)})` : ' — this order was already the quickest'}${G.db().settings.avoidTolls ? ' · avoiding toll roads' : ''}${extra}`;
-    } else {
-      const before = pathKm(S0, P, E0), kNow = pathKm(S0, after, E0);
-      text = `Optimized ${n} · about ${km(kNow)} km in a straight line${before - kNow > 0.05 ? ` (was ${km(before)} km)` : ' — this order was already the shortest'} · not by road: ${G.mapsWhy(why) || 'no road table'}${extra}`;
-    }
-    G.state.optMsg = { day, text, road: !!tbl };
+    if (tbl) text = better ? `Reordered ${n} by drive time: saves ${was - now < 60 ? 'under a minute' : 'about ' + mins(was - now)}${tolls}${extra}`
+      : `No quicker order found by drive time for these ${n}: the order stays${tolls}${extra}`;
+    else text = better ? `Reordered ${n}: about ${km(was - now)} km shorter in a straight line · not by road: ${G.mapsWhy(why) || 'no road table'}${extra}`
+      : `No shorter order found in a straight line for these ${n}: the order stays · not by road: ${G.mapsWhy(why) || 'no road table'}${extra}`;
+    G.state.optMsg = { day, text, road: !!tbl, sig: routeSig(day) };
     G.save(); G.render(); endBusy('ok');
   });
   G.act('autoRoute', () => G.actions.optimizeRoute({}));   // older button name
@@ -1154,8 +1177,11 @@
   // order, start / end, the map and the Google Maps button. Opened from Schedule › Day and from Today.
   function scheduleDay(day) {
     const vs = G.visitsOn(day), route = routeParts(vs).route, n = route.length, left = route.filter(v => v.status === 'scheduled').length;   // no price in the route line
+    // "Select all N to do" (replay Day 3, owner 10 Dec): ticks the day's visits still to do, for the existing Reschedule
+    const todo = vs.filter(v => v.status === 'scheduled'), allOn = todo.length && todo.every(v => G.ticked.has(v.id));
+    const selAll = todo.length > 1 && !(G.crewMode && G.crewMode()) ? `<p class="sel-all"><a href="#" data-act="selDay" data-val="${day}">${allOn ? 'Clear selection' : `Select all ${todo.length} to do`}</a></p>` : '';
     return `${vs.length ? `<button class="route-bar-slim" data-act="openRoute" data-val="${day}">Route · ${left ? `${left} left of ${n}` : `all ${n} done`}</button>` : ''}
-      ${G.visitRows(G.doneLast(vs), { empty: 'Nothing scheduled this day.', money: 'unpaid' })}`;
+      ${selAll}${G.visitRows(G.doneLast(vs), { empty: 'Nothing scheduled this day.', money: 'unpaid' })}`;
   }
   G.act('openRoute', d => { G.state.day = d.val || G.today(); G.go('#/route'); });
   V.route = {
@@ -1180,7 +1206,11 @@
       const val = route.reduce((s, v) => s + (v.status === 'skipped' ? 0 : G.visitValue(v)), 0), valLeft = todo.reduce((s, v) => s + G.visitValue(v), 0);
       const url = routeUrl(route);
       const located = route.filter(visitPoint).length;
-      const opt = G.state.optMsg && G.state.optMsg.day === day ? G.state.optMsg.text : '';
+      // the Optimize message only while the route is as Optimize left it (replay Day 3): a change clears it
+      const opt = G.state.optMsg && G.state.optMsg.day === day && G.state.optMsg.sig === routeSig(day) ? G.state.optMsg.text : '';
+      const lit = todo.length > 1 && G.routeNeedsOpt(day);
+      // the day's one road figure (replay Day 3): shown with the map open or hidden, when Google can be asked
+      const roadLine = located > 1 && !G.db().settings.googleOff && G.gkey && G.gkey() ? '<p class="small muted road-line" id="roadLine"></p>' : '';
       return `<div id="routeDay"><div class="section-h"><h2>${h(fmtDate(day))}</h2><span class="small muted" id="routeLeft">${todo.length ? `${todo.length} stop${todo.length === 1 ? '' : 's'} left${valLeft ? ' · ' + G.moneyShort(valLeft) : ''}` : route.length ? `All done${val ? ' · ' + G.moneyShort(val) : ''}` : '0 stops left'}</span></div>
         ${url ? `<a class="btn block big-btn" href="${url}" target="_blank" rel="noopener">🗺 Start route in Google Maps</a>` : ''}
         ${!G.show('routeMap') || !located ? '' : !G.db().settings.routeMapOpen
@@ -1189,9 +1219,9 @@
           <div id="routeMap" class="map-box map-preview" data-act="mapFull" role="button" aria-label="Open the map full screen"></div>
           <div class="map-ctl tr"><button class="btn alt sm map-ic" data-act="mapFull" aria-label="Full screen" title="Full screen">${ICON.full}</button></div>
           <div class="map-ctl tl"><button class="btn alt sm map-ic" data-act="mapToggle" aria-label="Hide map" title="Hide map">${ICON.eyeOff}</button></div>
-          <p class="small muted pad-l" id="mapNote"></p>
           ${located < route.length ? `<p class="small muted pad-l">${route.length - located} stop${route.length - located > 1 ? 's have' : ' has'} no saved location yet — pick the address from the suggestions on the property, or it is saved the first time you clock in there.</p>` : ''}</div>`}
-        ${todo.length > 1 ? `<div class="actions route-bar"><button class="btn" data-act="optimizeRoute">⚡ Optimize route</button><button class="btn alt" data-act="routeReverse">⇅ Reverse</button></div>
+        ${roadLine}
+        ${todo.length > 1 ? `<div class="actions route-bar"><button class="btn ${lit ? 'opt-lit' : 'alt opt-quiet'}" data-act="optimizeRoute" ${lit ? 'title="The route changed since it was last optimized"' : ''}>⚡ Optimize route</button><button class="btn alt" data-act="routeReverse">⇅ Reverse</button></div>
           <label class="checkline toll-line"><input type="checkbox" data-act-change="avoidTolls" ${G.db().settings.avoidTolls ? 'checked' : ''}> Avoid toll roads</label>` : ''}
         ${opt ? `<p class="opt-msg small">${h(opt)}</p>` : ''}
         ${endRow('start')}
@@ -1208,11 +1238,12 @@
       right: row => G.openOut(row.dataset.nav),
       left: l.querySelector('.swipe-right-only') ? null : row => G.actions.routeRemove({ id: row.dataset.id })
     }));
+    const day = G.state.day || G.today(), stops = mapStops(day), line = root.querySelector('#roadLine');
+    if (line) roadFigure(day, stops, line);   // with the map open or hidden (replay Day 3)
     const el = root.querySelector('#routeMap'); if (!el) return;
     if (routeMap) { routeMap.remove(); routeMap = null; }
-    const day = G.state.day || G.today(), stops = mapStops(day), note = root.querySelector('#mapNote');
     // the preview: no gestures (the page scrolls over it); one tap opens it full screen
-    G.mapView(el, stops, { path: cachedPath(day, stops) }).then(m => { routeMap = m; if (m) roadPathFor(day, stops, m, note); })
+    G.mapView(el, stops, { path: cachedPath(day, stops) }).then(m => { routeMap = m; if (m) roadPathFor(day, stops, m); })
       .catch(e => { el.classList.add('map-off'); el.innerHTML = `<div class="map-why">Map not available: ${h(G.mapsWhy(e))}. Your stops are listed below.</div>`; });
   }
   // The day's stops for the map, in drive order, with S and E when they have a place.
@@ -1232,10 +1263,24 @@
   // The road path: from the phone if this order was drawn before, else asked once (then kept for the day).
   const cachedPath = (day, stops) => { const P = G.phone().road, D = P && P[day]; if (!D) return null;
     const key = stops.map(s => (+s.lat).toFixed(5) + ',' + (+s.lng).toFixed(5)).join(';') + (G.db().settings.avoidTolls ? '|t' : ''); return D.paths[key] ? D.paths[key].path : null; };
-  function roadPathFor(day, stops, m, note) {
+  // The map's drawn road (the same call as the Road line: one per order, kept for the day).
+  function roadPathFor(day, stops, m) {
     if (stops.length < 2) return;
-    G.roadPath(day, stops).then(r => { m.setPath(r.path); if (note) note.textContent = `Road: ${km(r.m / 1000)} km · about ${mins(r.s)} driving, in this order${G.db().settings.avoidTolls ? ', avoiding toll roads' : ''}.`; })
-      .catch(e => { if (note) note.textContent = `The dashed line joins the stops in a straight line (the road could not be drawn: ${G.mapsWhy(e)}).`; });
+    G.roadPath(day, stops).then(r => m.setPath(r.path)).catch(() => {});
+  }
+  // The Road line (replay Day 3): the day's one figure. The whole day (start, every stop, end) until a stop is done; then
+  // "still to drive": from the last done stop on. Its legs come with the same road call as the map's line.
+  G.roadLineText = (stops, r, tolls, fromHere) => {
+    const legs = r.legs || [], lastDone = stops.map(x => !!x.done).lastIndexOf(true), allDone = stops.filter(x => !x.end).every(x => x.done);
+    const part = lastDone >= 0 && !allDone && legs.length === stops.length - 1;
+    const m = part ? legs.slice(lastDone).reduce((a, l) => a + l.m, 0) : r.m, sec = part ? legs.slice(lastDone).reduce((a, l) => a + l.s, 0) : r.s;
+    return `Road${part ? ', still to drive' : allDone && lastDone >= 0 ? ', the whole day' : ''}: ${km(m / 1000)} km · about ${mins(sec)} driving, in this order${tolls ? ', avoiding toll roads' : ''}${fromHere && !part ? ' (from the first stop: the start is where you are)' : ''}.`;
+  };
+  function roadFigure(day, stops, line) {
+    if (stops.length < 2) { line.textContent = ''; return; }
+    const fromHere = !!(G.routeEnds().start || {}).here;
+    G.roadPath(day, stops).then(r => { if (line.isConnected) line.textContent = G.roadLineText(stops, r, G.db().settings.avoidTolls, fromHere); })
+      .catch(e => { if (line.isConnected) line.textContent = `No road figure: ${G.mapsWhy(e)}.`; });
   }
   // Full screen: the same stops, interactive, the controls on the map — ✕ where the full-screen button was, Fit, + and −.
   let fullMap = null;
@@ -1248,7 +1293,7 @@
       <div class="map-ctl tl"><button class="btn alt sm map-ic" data-act="mapFit" aria-label="Fit all stops" title="Fit all stops">${ICON.fit}</button></div>
       <div class="map-ctl br col"><button class="btn alt sm map-ic" data-act="mapZoom" data-val="1" aria-label="Zoom in">+</button><button class="btn alt sm map-ic" data-act="mapZoom" data-val="-1" aria-label="Zoom out">−</button></div>`;
     document.body.appendChild(box); document.body.classList.add('noscroll');
-    G.mapView(box.querySelector('#mapFullBox'), stops, { full: true, path: cachedPath(day, stops) }).then(m => { fullMap = m; if (m) roadPathFor(day, stops, m, null); })
+    G.mapView(box.querySelector('#mapFullBox'), stops, { full: true, path: cachedPath(day, stops) }).then(m => { fullMap = m; if (m) roadPathFor(day, stops, m); })
       .catch(e => { box.querySelector('#mapFullBox').innerHTML = `<div class="map-why">Map not available: ${h(G.mapsWhy(e))}.</div>`; });
   });
   G.mapExit = () => { const b = document.getElementById('mapFull'); if (!b) return false; if (fullMap) fullMap.remove(); fullMap = null; b.remove(); document.body.classList.remove('noscroll'); return true; };
@@ -1294,14 +1339,14 @@
   const lastOrder = day => Math.max(-1, ...routeParts(G.visitsOn(day)).route.map(v => (v.order == null ? -1 : v.order)));
   G.act('routeAdd', d => {
     const v = G.get('visits', d.id); if (!v) return;
-    const n = lastOrder(v.date) + 1; delete v.offRoute; v.order = n; G.save(); G.render();
+    const n = lastOrder(v.date) + 1; delete v.offRoute; delete v.optWith; v.order = n; G.save(); G.render();   // added: Optimize lights up (replay Day 3)
   });
   G.act('routeAddAll', () => {
     const day = G.state.day || G.today();
     const loose = routeParts(G.visitsOn(day)).loose;
     if (!loose.length) return;
     let n = lastOrder(day);
-    loose.forEach(v => { delete v.offRoute; v.order = ++n; }); G.save(); G.render();
+    loose.forEach(v => { delete v.offRoute; delete v.optWith; v.order = ++n; }); G.save(); G.render();
   });
   // Remove: the stop leaves the drive (not sent to Google Maps, no number) but stays in the schedule.
   G.act('routeRemove', d => {

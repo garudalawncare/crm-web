@@ -89,7 +89,7 @@
         ${!G.show('todayMonth') ? '' : `<div class="section-h"><h2>This month</h2><a href="#/reports">Reports</a></div>
         <div class="stats">
           <a class="stat" href="#/reports/invoices" data-set-filter="rep:this_month"><b>${money(revenue)}</b><span>Invoiced</span></a>
-          <a class="stat" href="#/payments" data-set-filter="payMonth:${month}"><b>${money(collected)}</b><span>Received</span></a>
+          <a class="stat" href="#/payments" data-set-filter="payMonth:${month}"><b>${money(collected)}</b><span>Cash received (credit included)</span></a>
           <a class="stat" href="#/expenses" data-set-filter="expMonth:${month}"><b>${money(spent)}</b><span>Expenses</span></a>
           <a class="stat ${overdue.length ? 'warn' : ''}" href="#/owing"><b>${money(overdue.reduce((s, i) => s + G.balanceOf(i), 0))}</b><span>Overdue · ${overdue.length} invoice${overdue.length === 1 ? '' : 's'}</span></a></div>`}`;
     }
@@ -411,7 +411,7 @@
       const byMethod = {}; list.forEach(p => { byMethod[p.method] = (byMethod[p.method] || 0) + p.amount; });
       return `${monthPicker('payMonth', m)}
         ${G.chips('payMethod', [['all', 'All']].concat(G.PAY_METHODS.map(x => [x, x])), meth)}
-        <div class="card"><span class="muted small">Received</span><div class="big">${money(list.reduce((s, p) => s + p.amount, 0))}</div>
+        <div class="card"><span class="muted small">Cash received (credit included)</span><div class="big">${money(list.reduce((s, p) => s + p.amount, 0))}</div>
         <div class="small muted">${Object.entries(byMethod).map(([k, v]) => `${h(k)} ${money(v)}`).join(' · ') || 'No payments'}</div></div>
         ${list.length ? G.paymentRows(list) : G.empty('No payments.')}
         <button class="btn alt block" data-act="exportPayments">Export payments (Excel)</button>`;
@@ -439,18 +439,22 @@
   };
   G.expenseForm = function (e, preset) {
     const isNew = !e; e = e || Object.assign({ date: G.today(), category: 'Fuel', amount: '', tax: '', method: 'Debit' }, preset);
+    // Tax switched off (replay Day 3, owner 10 Dec): not registered, so the tax paid is part of the cost — no tax box and no
+    // split. An expense already holding a tax figure (entered while tax was on) keeps it.
+    const taxed = G.taxNow() > 0;
     const jobs = [['', '— Not linked to a job —']].concat(G.all('jobs').filter(j => j.status !== 'cancelled' || j.id === e.jobId).sort((a, b) => b.num - a.num).map(j => [j.id, `${G.jobNo(j)} ${G.customer(j.customerId).name} — ${j.title}`]));
     const s = G.openSheet(`<h2>${isNew ? 'New expense' : 'Edit expense'}</h2><form>
       <div class="grid2">${G.fld('Date', 'date', e.date, 'date', 'required')}${G.sel('Category', 'category', e.category, G.EXPENSE_CATS)}</div>
       ${G.fld('Vendor / store', 'vendor', e.vendor, 'text', 'placeholder="Hardware store, gas station…"')}
-      <div class="grid2">${G.fld('Total paid (incl. tax) *', 'amount', e.amount, 'number', 'step="0.01" min="0" required inputmode="decimal"')}${G.fld(G.taxName() + ' included', 'tax', e.tax, 'number', 'step="0.01" min="0" inputmode="decimal" placeholder="auto"')}</div>
+      ${taxed ? `<div class="grid2">${G.fld('Total paid (incl. tax) *', 'amount', e.amount, 'number', 'step="0.01" min="0" required inputmode="decimal"')}${G.fld(G.taxName() + ' included', 'tax', e.tax, 'number', 'step="0.01" min="0" inputmode="decimal" placeholder="auto"')}</div>`
+        : G.fld('Total paid *', 'amount', e.amount, 'number', 'step="0.01" min="0" required inputmode="decimal"')}
       <div class="grid2">${G.sel('Paid with', 'method', e.method || '', ['', 'Debit', 'Credit card', 'Cash', 'e-Transfer', 'Cheque', 'Other'])}${G.fld('Cheque #', 'chequeNo', e.chequeNo)}</div>
       ${G.sel('Link to job (for job profit)', 'jobId', e.jobId || '', jobs)}
       ${G.area('Note', 'note', e.note)}
       <div class="fld"><span>Receipt photo</span><div class="photos">${e.photoId ? `<img data-photo="${e.photoId}" data-act="viewPhoto" data-id="${e.photoId}" alt="">` : ''}<button type="button" class="addphoto" id="rcpt">${e.photoId ? 'Replace' : '＋📷'}</button></div></div>
       ${G.formEnd('Save', isNew ? '' : '<button type="button" class="btn red" id="delExp">Delete</button>')}</form>`, fd => {
       const amt = r2(fd.get('amount')), rate = +G.db().settings.taxRate || 0;
-      const taxIn = fd.get('tax') === '' ? r2(amt - amt / (1 + rate / 100)) : r2(fd.get('tax'));
+      const taxIn = !taxed ? (isNew ? 0 : +e.tax || 0) : fd.get('tax') === '' ? r2(amt - amt / (1 + rate / 100)) : r2(fd.get('tax'));
       const j = G.get('jobs', fd.get('jobId'));
       Object.assign(e, { date: fd.get('date'), category: fd.get('category'), vendor: fd.get('vendor').trim(), amount: amt, tax: taxIn, method: fd.get('method'), chequeNo: fd.get('chequeNo').trim(), jobId: fd.get('jobId'), customerId: j ? j.customerId : '', note: fd.get('note').trim() });
       if (isNew) G.add('expenses', e);

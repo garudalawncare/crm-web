@@ -19,7 +19,7 @@
   const call = async (fn, body) => {
     if (!G.syncOn()) return { ok: false, error: 'Sign in and start sync first (More → Account & sync).' };
     if (G.refreshSignIn) await G.refreshSignIn();
-    if (!(await G.freshCode('Changing the team'))) return NO_CODE;
+    if (!(await G.askNow('Changing the team'))) return NO_CODE;   // always-ask (owner, 10 Dec): the code at the moment of the change, every time — the only ask (the screen's own unlock dropped after replay Day 3)
     const send = () => cli().rpc(P().auth, fn, Object.assign({ business: P().sync.business }, body || {}));
     const r = await send();
     if (r.ok || !/fresh code needed/i.test((r.raw && r.raw.message) || '')) return r;
@@ -79,7 +79,7 @@
   const done = async (r, msg) => { if (!r.ok) { G.warn(r.error); return false; } await G.teamRefresh(); if (msg) G.toast(msg); G.render(); return true; };
   // The team's changes are in the locked space (security package): unlocked first, then the server's fresh code (021).
   G.act('tmInvite', async () => {
-    if (!G.can('team') || !(await G.unlockSpace('Changing the team'))) return;
+    if (!G.can('team')) return;
     G.openSheet(`<h2>Invite someone</h2><form>${G.fld('Their name', 'name', '', 'text', 'required maxlength="60" autocomplete="off"')}
       ${G.sel('Role', 'role', 'office', [['admin', 'Admin'], ['office', 'Office'], ['crew', 'Crew'], ['intake', 'Lead feed']])}
       <p class="small muted">Admin: everything except the team and Remove for good. Office: customers, schedule, quotes, invoices, payments, expenses, reports, timesheets. Crew: their own visits (a later build). Lead feed: a login for whatever lands your enquiries as leads — it sees nothing, and stays a lead feed. Admin and office set up two-factor.</p>
@@ -100,7 +100,7 @@
     }));
   });
   G.act('tmEdit', async d => {
-    const m = ((P().team || {}).members || []).find(x => x.user_id === d.id); if (!m || !G.can('team') || !(await G.unlockSpace('Changing the team'))) return;
+    const m = ((P().team || {}).members || []).find(x => x.user_id === d.id); if (!m || !G.can('team')) return;
     const owner = m.role === 'owner';
     G.openSheet(`<h2>${h(m.name || 'Team member')}</h2><form>${G.fld('Name', 'name', m.name || '', 'text', 'maxlength="60" autocomplete="off"')}
       ${owner ? '<p class="small muted">The owner’s role does not change.</p>' : m.role === 'intake' ? '<p class="small muted">A lead feed stays a lead feed (remove it and invite again to change).</p>' : G.sel('Role', 'role', m.role, [['admin', 'Admin'], ['office', 'Office'], ['crew', 'Crew']])}
@@ -125,7 +125,7 @@
       if (await done(await call('remove_member', { member: m.user_id }), `${m.name || 'They'} removed`)) G.closeSheet();
     });
   });
-  G.act('tmCancel', once(async d => { if (!G.can('team') || !(await G.unlockSpace('Changing the team')) || !(await G.confirm('Cancel this invite? The code stops working.', 'Cancel invite', false))) return; await done(await call('cancel_invite', { invite: d.id }), 'Invite cancelled'); }));
+  G.act('tmCancel', once(async d => { if (!G.can('team') || !(await G.confirm('Cancel this invite? The code stops working.', 'Cancel invite', false))) return; await done(await call('cancel_invite', { invite: d.id }), 'Invite cancelled'); }));
 
   // ---- Join a team ----
   V.join = {
