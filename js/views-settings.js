@@ -20,8 +20,11 @@
         ]) + sec('Reports', [
         ['#/reports', '📊', 'Reports', 'Invoices paid / unpaid, payments, expenses, profit & ' + G.taxName() + ' — view, PDF or CSV']
       ]) + sec('Work', [
-        ['#/jobs', '🔧', 'Jobs', `${G.all('jobs').filter(j => j.status === 'active').length} active · ${G.all('jobs').filter(j => j.status === 'active' && j.rule && j.rule.freq !== 'none').length} recurring`],
-        ['#/quotes', '📄', 'Quotes', `${G.all('quotes').filter(q => ['draft', 'sent'].includes(G.quoteStatus(q))).length} open`],
+        // the counts say what they count (replay Day 4, owner 10 Dec)
+        ['#/jobs', '🔧', 'Jobs', (() => { const js = G.all('jobs'), act = js.filter(j => j.status === 'active'), rep = act.filter(j => j.rule && j.rule.freq !== 'none').length, fin = js.filter(j => j.status === 'completed').length;
+          return [`${act.length} with visits to come${rep ? ` (${rep} repeating)` : ''}`, fin ? `${fin} finished` : ''].filter(Boolean).join(' · '); })()],
+        ['#/quotes', '📄', 'Quotes', (() => { const st = G.all('quotes').map(G.quoteStatus), n = k => st.filter(s => s === k).length;
+          return [n('sent') ? `${n('sent')} waiting for an answer` : '', n('approved') ? `${n('approved')} approved, not a job yet` : '', n('draft') ? `${n('draft')} draft${n('draft') > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ') || 'None open'; })()],
         G.views.board ? ['#/board', '🧭', 'Live board', 'Where the day\'s work stands, person by person'] : null   // item 65 (7 Dec): reachable at phone width too
       ]) + sec('Money', [
         ['#/payments', '💵', 'Payments received', ''],

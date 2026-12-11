@@ -958,13 +958,16 @@
   // ticked or a start or end place changed leaves a to-do stop without it: the Optimize button lights up. Removing a stop,
   // moving one by hand, completing or skipping one change nothing here.
   const endKey = e => !e ? '-' : e.here ? 'here' : `${e.kind}:${(+e.lat || 0).toFixed(4)},${(+e.lng || 0).toFixed(4)}`;
-  G.optKey = day => { const E = G.routeEnds(); return `${day}|${G.db().settings.avoidTolls ? 'tolls-off' : ''}|${endKey(E.start)}|${endKey(E.end)}`; };
+  // kept on the visits as a short fingerprint only — never the places' coordinates (replay Day 4: the owner's home among them)
+  G.optKey = day => { const E = G.routeEnds(); return G.optMark(`${day}|${G.db().settings.avoidTolls ? 'tolls-off' : ''}|${endKey(E.start)}|${endKey(E.end)}`); };
   G.routeNeedsOpt = day => { const k = G.optKey(day); return routeParts(G.visitsOn(day)).route.filter(v => v.status === 'scheduled').some(v => v.optWith !== k); };
   // the route as it stands (its stops in order, and what it is optimized for): the Optimize message shows only while unchanged
   const routeSig = day => routeParts(G.visitsOn(day)).route.map(v => v.id + (v.status === 'scheduled' ? '' : '✓')).join(',') + '|' + G.optKey(day);
   G.act('optimizeRoute', async () => {
     const day = G.state.day || G.today(), { route } = routeParts(G.visitsOn(day));
-    const done = route.filter(v => v.status !== 'scheduled'), todo = route.filter(v => v.status === 'scheduled');
+    // finished stops first, in the order they were done (the path driven; replay Day 4), then the skipped ones as they were
+    const fin = route.filter(v => v.status === 'done').sort((a, b) => (+a.doneAt || 0) - (+b.doneAt || 0)), skp = route.filter(v => v.status !== 'scheduled' && v.status !== 'done');
+    const done = fin.concat(skp), todo = route.filter(v => v.status === 'scheduled');
     const withPt = todo.filter(visitPoint), without = todo.filter(v => !visitPoint(v));
     if (!withPt.length) { G.fb('optimizeRoute:', 'fail', 'Cannot optimize', { why: 'These stops have no saved location yet. On each property, pick the address from the suggestions (or tap "Save GPS" there), then try again.' }); return; }
     if (G.fbBusyNow('optimizeRoute:')) return;
@@ -972,7 +975,7 @@
     const E = G.routeEnds();
     let here = null; if ((E.start && E.start.here) || (E.end && E.end.here)) { try { here = await G.here(); } catch (e) { here = null; } }
     let start = E.start && E.start.here ? here : endPoint(E.start);
-    const lastDone = done.filter(visitPoint).pop();
+    const lastDone = fin.filter(visitPoint).pop();   // the stop done last: where the crew is
     if (lastDone && !(E.start && E.start.here && here)) start = visitPoint(lastDone);   // part of the day done: carry on from the last stop
     const end = E.end ? (E.end.here ? here : endPoint(E.end)) : null;
     const pts = withPt.map(visitPoint);
@@ -1180,7 +1183,9 @@
     // "Select all N to do" (replay Day 3, owner 10 Dec): ticks the day's visits still to do, for the existing Reschedule
     const todo = vs.filter(v => v.status === 'scheduled'), allOn = todo.length && todo.every(v => G.ticked.has(v.id));
     const selAll = todo.length > 1 && !(G.crewMode && G.crewMode()) ? `<p class="sel-all"><a href="#" data-act="selDay" data-val="${day}">${allOn ? 'Clear selection' : `Select all ${todo.length} to do`}</a></p>` : '';
-    return `${vs.length ? `<button class="route-bar-slim" data-act="openRoute" data-val="${day}">Route · ${left ? `${left} left of ${n}` : `all ${n} done`}</button>` : ''}
+    // the day it counts, named when it is not today (replay Day 4: "25 left" read as today's while today was all done)
+    const whenTxt = day === G.today() ? '' : G.fmtShort(day) + ' · ';
+    return `${vs.length ? `<button class="route-bar-slim" data-act="openRoute" data-val="${day}">Route · ${h(whenTxt)}${left ? `${left} left of ${n}` : `all ${n} done`}</button>` : ''}
       ${selAll}${G.visitRows(G.doneLast(vs), { empty: 'Nothing scheduled this day.', money: 'unpaid' })}`;
   }
   G.act('openRoute', d => { G.state.day = d.val || G.today(); G.go('#/route'); });
@@ -1252,7 +1257,7 @@
     const stops = inRoute.map((v, n) => {
       const p = visitPoint(v); if (!p) return null;
       const j = G.get('jobs', v.jobId) || {}, addr = G.addressOf(j.propertyId, j.customerId);
-      return { id: v.id, n: n + 1, lat: p.lat, lng: p.lng, name: G.customer(j.customerId).name, done: v.status !== 'scheduled',
+      return { id: v.id, n: n + 1, lat: p.lat, lng: p.lng, name: G.customer(j.customerId).name, done: v.status !== 'scheduled', driven: v.status === 'done',
         card: { title: G.customer(j.customerId).name, sub: [addr, j.title].filter(Boolean).join(' · '), open: '#/visit/' + v.id, nav: G.mapUrl(addr, G.property(j.propertyId)) } };
     }).filter(Boolean);
     const E = G.routeEnds(), sp = endPoint(E.start), ep = endPoint(E.end);
@@ -1271,7 +1276,7 @@
   // The Road line (replay Day 3): the day's one figure. The whole day (start, every stop, end) until a stop is done; then
   // "still to drive": from the last done stop on. Its legs come with the same road call as the map's line.
   G.roadLineText = (stops, r, tolls, fromHere) => {
-    const legs = r.legs || [], lastDone = stops.map(x => !!x.done).lastIndexOf(true), allDone = stops.filter(x => !x.end).every(x => x.done);
+    const legs = r.legs || [], lastDone = stops.map(x => !!x.driven).lastIndexOf(true), allDone = stops.filter(x => !x.end).every(x => x.done);
     const part = lastDone >= 0 && !allDone && legs.length === stops.length - 1;
     const m = part ? legs.slice(lastDone).reduce((a, l) => a + l.m, 0) : r.m, sec = part ? legs.slice(lastDone).reduce((a, l) => a + l.s, 0) : r.s;
     return `Road${part ? ', still to drive' : allDone && lastDone >= 0 ? ', the whole day' : ''}: ${km(m / 1000)} km · about ${mins(sec)} driving, in this order${tolls ? ', avoiding toll roads' : ''}${fromHere && !part ? ' (from the first stop: the start is where you are)' : ''}.`;

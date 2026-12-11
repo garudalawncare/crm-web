@@ -25,7 +25,9 @@
   // The app's own bookkeeping, not something a person did: delete markers, the Deleted items log's entries (the delete itself
   // is listed), and payment allocations (the payment is listed).
   const HIDE = new Set(['tombstones', 'deleted', 'allocations']);
-  const SKIP = new Set(['updatedAt', 'updatedBy', 'createdAt', 'by', 'id', 'seq', 'numberedAt']);
+  // …and the route's own keeping on a visit (replay Day 4, owner 10 Dec): its place in the drive order, the Optimize mark, taken
+  // off the route — never shown as a person's change
+  const SKIP = new Set(['updatedAt', 'updatedBy', 'createdAt', 'by', 'id', 'seq', 'numberedAt', 'order', 'optWith', 'offRoute']);
   const primed = () => !!(P().sync && P().sync.lastOk);   // the first download is done: later rows are live changes
   const ar0 = G.applyRemote;
   G.applyRemote = rows => {
@@ -39,8 +41,9 @@
       meta.set(k, { col: r.col, id: String(r.id), seq: +r.seq || 0, at, by: r.updated_by || '', deleted: !!r.deleted, created: !!data && !!data.createdAt && Math.abs((+data.updatedAt || 0) - (+data.createdAt || 0)) < 2000 });
       const was = prev ? JSON.parse(prev) : null;
       if (isLive && JSON.stringify(data) !== (prev || 'null')) {
-        live.unshift({ col: r.col, id: String(r.id), seq: +r.seq || 0, at: Date.now(), made: at, by: r.updated_by || '', kind: r.deleted ? 'deleted' : was ? 'changed' : 'added', fields: was && data ? diff(r.col, was, data) : [] });
-        added++;
+        const fields = was && data ? diff(r.col, was, data) : [];
+        // a change of nothing but the route's keeping (Optimize, a stop moved) is not listed
+        if (!(was && data && !fields.length)) { live.unshift({ col: r.col, id: String(r.id), seq: +r.seq || 0, at: Date.now(), made: at, by: r.updated_by || '', kind: r.deleted ? 'deleted' : was ? 'changed' : 'added', fields }); added++; }
       }
       shadow.set(k, data ? JSON.stringify(data) : null);
     });
@@ -126,17 +129,21 @@
   const since = w => { const t = new Date(); if (w === 'today') return new Date(t.getFullYear(), t.getMonth(), t.getDate()).getTime();
     if (w === 'week') { const d = new Date(t.getFullYear(), t.getMonth(), t.getDate()); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.getTime(); } return 0; };
   const pass = (e, f) => (!f.who || e.by === f.who) && (!f.col || e.col === f.col) && e.at >= since(f.when);
-  // A burst of changes to one record by one person within 10 minutes is one line ("6 changes").
+  // One person's changes to one kind of record within 10 minutes are one line (replay Day 4, owner 10 Dec): one record →
+  // "6 changes"; several → "changed 25 visits". Deletes stay a line each.
   function grouped(list) {
     const out = [];
     list.forEach(e => { const g = out[out.length - 1];
-      if (g && g.col === e.col && g.id === e.id && g.by === e.by && Math.abs(g.first - e.at) < 600000 && e.kind !== 'deleted' && g.kind !== 'deleted') { g.n++; g.first = e.at; g.fields = g.fields.concat(e.fields || []); if (e.kind === 'added') g.kind = 'added'; }
-      else out.push(Object.assign({ n: 1, first: e.at, fields: (e.fields || []).slice() }, e)); });
+      if (g && g.col === e.col && g.by === e.by && Math.abs(g.first - e.at) < 600000 && e.kind !== 'deleted' && g.kind !== 'deleted') {
+        g.n++; g.first = e.at; g.ids.add(e.id); g.fields = g.fields.concat(e.fields || []); if (e.kind === 'added' && g.ids.size === 1) g.kind = 'added'; if (g.ids.size > 1 && e.kind !== g.kind) g.kind = 'changed'; }
+      else out.push(Object.assign({ n: 1, first: e.at, ids: new Set([e.id]), fields: (e.fields || []).slice() }, e)); });
     return out;
   }
-  const line = (e, live) => { const u = href(e.col, e.id), fl = (e.fields || []).filter(f => f[3] !== 'object').slice(0, 6);
+  const plural = noun => /business settings$/.test(noun) ? noun : /[^aeiou]y$/.test(noun) ? noun.slice(0, -1) + 'ies' : noun + 's';
+  const line = (e, live) => { const many = e.ids && e.ids.size > 1, u = many ? '' : href(e.col, e.id), fl = many ? [] : (e.fields || []).filter(f => f[3] !== 'object').slice(0, 6);
+    const ids = many ? [...e.ids] : [], names = ids.slice(0, 3).map(id => title(e.col, id)).join(' · ') + (ids.length > 3 ? ` · and ${ids.length - 3} more` : '');
     return `<a class="row act-row" ${u ? `href="${u}"` : ''} data-col="${h(e.col)}"><div class="avatar sm">${ICON[e.col] || '•'}</div><div class="main">
-      <b>${h(who(e.by))} ${verb(e.kind)} ${h(NOUN[e.col] || e.col)}${e.n > 1 ? ` · ${e.n} changes` : ''}</b><small>${h(title(e.col, e.id))}</small>
+      <b>${h(who(e.by))} ${verb(e.kind)} ${many ? `${ids.length} ${h(plural(NOUN[e.col] || e.col))}` : h(NOUN[e.col] || e.col)}${!many && e.n > 1 ? ` · ${e.n} changes` : ''}</b><small>${h(many ? names : title(e.col, e.id))}</small>
       ${live && fl.length ? `<small class="act-fields">${fl.map(f => `${h(f[0])} ${h(f[1])} → ${h(f[2])}`).join(' · ')}</small>` : ''}</div>
       <span class="act-at">${h(when(e.at))}</span></a>`; };
 
@@ -146,7 +153,7 @@
       const f = F(), people = [...new Set([...meta.values()].map(m => m.by).filter(Boolean))].map(id => [id, who(id)]).sort((a, b) => a[1].localeCompare(b[1]));
       const cols = [...new Set([...meta.values()].map(m => m.col))].sort((a, b) => (NOUN[a] || a).localeCompare(NOUN[b] || b));
       const L = grouped(live.filter(e => pass(e, f)));
-      const A = [...meta.values()].filter(m => pass(m, f)).sort((a, b) => b.seq - a.seq).map(m => Object.assign({ kind: m.deleted ? 'deleted' : m.created ? 'added' : 'changed' }, m));
+      const A = grouped([...meta.values()].filter(m => pass(m, f)).sort((a, b) => b.seq - a.seq).map(m => Object.assign({ kind: m.deleted ? 'deleted' : m.created ? 'added' : 'changed' }, m)));
       const max = G.state.actMore || 200;
       return `<div class="act-filters">
           ${G.chips('actWhen', [['today', 'Today'], ['week', 'This week'], ['all', 'All']], f.when)}

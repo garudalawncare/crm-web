@@ -21,7 +21,7 @@
         <div class="chips">${chips.map(([k, t]) => `<button class="chip ${k === f ? 'on' : ''}" data-act="filter" data-key="cust" data-val="${k}">${t}</button>`).join('')}</div>
         <div class="muted small pad-l">${list.length} ${f === 'prospect' ? 'prospect' : 'customer'}${list.length === 1 ? '' : 's'}</div>
         ${list.length ? `<div class="list">${list.map(c => { const bal = G.customerBalance(c.id); const addr = (G.propsOf(c.id)[0] || {}).address || c.billingAddress || c.phone || '';
-          return `<a class="row" href="#/customer/${c.id}"><div class="avatar">${h(G.initials(c.name))}</div><div class="main"><b>${h(c.name)}</b><small>${h(addr)}</small></div>${bal > 0 ? `<span class="amt owe">${money(bal)}</span>` : c.prospect ? badge('prospect') : ''}</a>`; }).join('')}</div>`
+          return `<a class="row" href="#/customer/${c.id}"><div class="avatar">${h(G.initials(c.name))}</div><div class="main"><b>${h(c.name)}</b><small>${h(addr)}</small></div>${(cr => cr > 0.004 ? `<span class="credit-chip">credit ${money(cr)}</span>` : '')(G.customerCredit(c.id))}${bal > 0 ? `<span class="amt owe">owes ${money(bal)}</span>` : c.prospect ? badge('prospect') : ''}</a>`; }).join('')}</div>`
           : G.empty(G.all('customers').length ? 'No matches.' : 'No customers yet.<br><a href="#/import" style="display:inline-block;margin-top:10px">Import your customers from a CSV file</a>')}
         <button class="btn block" data-act="newCustomer">+ New customer</button>`;
     }

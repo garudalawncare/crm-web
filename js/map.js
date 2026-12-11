@@ -225,12 +225,16 @@
     if (country) f = f.replace(new RegExp(',\\s*' + country.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$'), '');
     return num && f && !/^\d/.test(f) ? num + ' ' + f : f;
   };
-  async function placeWhere(pred, box, num) {
+  async function placeWhere(pred, box, num, typedNum) {
     const place = pred.toPlace();
     await place.fetchFields({ fields: ['formattedAddress', 'location', 'addressComponents'] });   // all three are Essentials fields
     box._tok = null;   // the session ends with the pick
     const loc = place.location; if (!loc) return null;
-    return { label: G.placeAddress(place.addressComponents, place.formattedAddress, num), lat: +(+(typeof loc.lat === 'function' ? loc.lat() : loc.lat)).toFixed(6), lng: +(+(typeof loc.lng === 'function' ? loc.lng() : loc.lng)).toFixed(6) };
+    let label = G.placeAddress(place.addressComponents, place.formattedAddress, num), approx = false;
+    // Replay Day 4 (owner, 10 Dec): Google's place has no house number although one was typed (980 Kennedy Road South came
+    // back as Kennedy Road South): the typed number is kept, and the map spot is the street's — marked approximate.
+    if (typedNum && label && !/^\d/.test(label)) { label = typedNum + ' ' + label; approx = true; }
+    return { label, approx, lat: +(+(typeof loc.lat === 'function' ? loc.lat() : loc.lat)).toFixed(6), lng: +(+(typeof loc.lng === 'function' ? loc.lng() : loc.lng)).toFixed(6) };
   }
   G.addrSuggest = async function (q, box = {}) {
     const out = [], seen = new Set();
@@ -263,13 +267,13 @@
       list.querySelectorAll('.ac-item').forEach(btn => {
         btn.onmousedown = e => e.preventDefault();          // keep the keyboard from stealing the tap
         btn.onclick = async () => {
-          const r = rows[+btn.dataset.i];
+          const r = rows[+btn.dataset.i], typedNum = (String(input.value).match(/^\s*(\d+[A-Za-z]?)\b/) || [])[1] || '';
           input.value = r.label; close();
           delete input.dataset.lat; delete input.dataset.lng; delete input.dataset.approx;
           if (r.pred) { input.dataset.pending = '1';
-            try { const w = await placeWhere(r.pred, input, r.num); if (w && input.value === r.label) {
-              if (w.label) input.value = w.label;   // a street-only pick keeps the typed number (r.num)
-              input.dataset.lat = w.lat; input.dataset.lng = w.lng; if (r.approx) input.dataset.approx = '1'; } } catch (e) { /* looked up again when saved */ }
+            try { const w = await placeWhere(r.pred, input, r.num, typedNum); if (w && input.value === r.label) {
+              if (w.label) input.value = w.label;   // a street-only pick keeps the typed number (r.num, or the typed one)
+              input.dataset.lat = w.lat; input.dataset.lng = w.lng; if (r.approx || w.approx) input.dataset.approx = '1'; } } catch (e) { /* looked up again when saved */ }
             delete input.dataset.pending; }
           else if (r.lat) { input.dataset.lat = r.lat; input.dataset.lng = r.lng; if (r.approx) input.dataset.approx = '1'; }
           input.dispatchEvent(new Event('change', { bubbles: true }));

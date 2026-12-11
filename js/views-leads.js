@@ -196,12 +196,14 @@
 
   // Make quote: the lead's person becomes a prospect (the app's "quoted, not a customer yet"), then the quote form, prefilled:
   // their address, a line with what they asked and no price. Saving the quote links it to the lead.
+  // the customer's property at the lead's address, if there is one (the one Won uses, not a new one)
+  const sameAddress = (c, l) => { if (!c || !l.address) return null; const ak = G.addrKey ? G.addrKey(l.address) : l.address.toLowerCase();
+    return G.propsOf(c.id).find(x => (G.addrKey ? G.addrKey(x.address || '') : String(x.address || '').toLowerCase()) === ak) || null; };
   const ensureCustomer = (l, prospect) => {
     let c = G.get('customers', l.customerId);
     if (!c) { c = G.add('customers', Object.assign({ name: nameOf(l), phone: l.phone || '', phone2: l.phone2 || '', email: l.email || '', tags: [], created: G.today() }, prospect ? { prospect: true } : {})); l.customerId = c.id; }
     let p = G.get('properties', l.propertyId);
-    if (!p && l.address) { const ak = G.addrKey ? G.addrKey(l.address) : l.address.toLowerCase();
-      p = G.propsOf(c.id).find(x => (G.addrKey ? G.addrKey(x.address || '') : String(x.address || '').toLowerCase()) === ak)
+    if (!p && l.address) { p = sameAddress(c, l)
         || G.add('properties', Object.assign({ customerId: c.id, address: l.address, notes: '', created: G.today() }, l.lat ? { lat: l.lat, lng: l.lng } : {}, l.latApprox ? { latApprox: true } : {}));
     }
     if (p) l.propertyId = p.id;
@@ -249,11 +251,20 @@
     const items = ok ? q.items.filter(i => !i.optional || i.accepted).map(i => { const x = Object.assign({}, i); delete x.optional; delete x.accepted; return x; }) : [];
     G.jobForm(null, Object.assign({ customerId: l.customerId, propertyId: l.propertyId || '', title: ok ? q.title : String(l.asked || '').split('\n')[0].slice(0, 60), items, leadId: l.id },
       ok ? { quoteId: q.id, discount: +q.discount || 0, discountPct: +q.discountPct || 0, notes: q.notes } : {})); };
+  // Replay Day 4 (owner, 10 Dec): the quote's one grass-cutting line (by its name, until the services list marks the service
+  // priced by the property) gives the new property its price per cut, when the property has none yet. More than one such line,
+  // or none: nothing is set.
+  G.quoteCutPrice = q => { const ls = ((q && q.items) || []).filter(i => (!i.optional || i.accepted) && /cut|mow|grass/i.test(i.desc || '') && +i.price > 0);
+    return ls.length === 1 ? +ls[0].price : 0; };
   G.act('leadWon', d => { const l = L(d); if (!l) return;
     const c = G.get('customers', l.customerId), q = G.get('quotes', l.quoteId), n = G.leadPhotos(l.id).length;
+    // the property Won will use — the one linked, else the customer's at the lead's address (11 Dec): the sheet never promises
+    // a price that will not be set
+    const cp = G.quoteCutPrice(q), p0 = G.get('properties', l.propertyId) || sameAddress(c, l), cpOn = cp && !(p0 && +p0.pricePerCut);
     G.openSheet(`<h2>Won — ${h(nameOf(l))}</h2><div class="small">
       <p>${c ? (c.prospect ? `${h(c.name)} becomes a customer (was a prospect).` : `Added to ${h(c.name)} (already a customer).`) : `${h(nameOf(l))} becomes a new customer.`}</p>
       ${l.address ? `<p>Property: ${h(l.address)}${n ? ` — with the ${n} picture${n === 1 ? '' : 's'}` : ''}.</p>` : n ? `<p>No address: the ${n} picture${n === 1 ? '' : 's'} stay on the lead.</p>` : ''}
+      ${cpOn && l.address ? `<p>Price per cut on the property: ${G.money(cp)} (the quote's grass-cutting line).</p>` : ''}
       <p>A note on the customer keeps what they asked and the conversation.</p>
       ${q && !['approved', 'converted'].includes(q.status) ? `<p>Quote ${h(G.docNo(q))} is marked approved.</p>` : ''}
       <p>Then the job: ${q ? 'from the quote' : 'titled from what they asked, with no prices'} — set its schedule and save.</p></div>
@@ -262,6 +273,7 @@
       await G.undoable('Lead won', () => G.recordChange({ kind: 'Lead won', label: nameOf(l) }, () => {
         const { c: cust, p } = ensureCustomer(l, false);
         if (cust.prospect) { cust.prospect = false; } delete cust.prospectLost;
+        if (p && cp && !(+p.pricePerCut)) p.pricePerCut = cp;
         if (p && n) { const have = new Set((p.photos || []).map(x => x.id)); p.photos = (p.photos || []).concat(G.leadPhotos(l.id).filter(x => !have.has(x.id)).map(x => ({ id: x.id }))); }
         G.add('notes', { customerId: cust.id, date: G.today(), text: historyNote(l) });
         if (q && !['approved', 'converted'].includes(q.status)) { q.status = 'approved'; q.approvedAt = G.today(); q.approvedBy = G.userId(); G.issueNumber(q, 'quotes'); }

@@ -275,9 +275,18 @@ window.G = window.G || {};
     rebuildIndex(); upgrades(); markSeen();
     G.topUpAll();
     await flush();
-    // A payment allocated past its amount (two phones used the same credit) is fixed on load; tell the owner.
+    // Replay Day 4 (owner, 10 Dec): the Optimize mark on a visit is a short fingerprint, never the start and end places'
+    // coordinates (the owner's home among them). A mark written by web version 47 is turned into its fingerprint once,
+    // saved and sent (crew phones send only their own fields: the office's or owner's device does it).
+    // The save is the internal one (flush): the load has just saved, so G.flush() would find nothing waiting and write
+    // nothing (Cosmo's audit of 11 Dec) — flush() stamps the changed records, stores them and marks them to be sent.
+    if (G.role() !== 'crew' && db.visits.some(v => typeof v.optWith === 'string' && v.optWith.includes('|'))) {
+      db.visits.forEach(v => { if (typeof v.optWith === 'string' && v.optWith.includes('|')) v.optWith = G.optMark(v.optWith); });
+      await flush(); }
+    // A payment allocated past its amount (two phones used the same credit) is fixed on load; tell the owner. Saved the same
+    // way (flush), so the taking-back is stored and sent, and the owner is told once, not at every opening (11 Dec).
     const fx = G.fixOverAllocation();
-    if (fx.length) { await G.flush(); setTimeout(() => G.warn && G.warn(`A payment was used twice (on two phones). ${G.money(fx.reduce((t, x) => t + x.amount, 0))} was taken back off invoice #${fx.map(x => (G.get('invoices', x.invoiceId) || {}).num).join(', #')}, which owes it again.`), 1500); }
+    if (fx.length) { await flush(); setTimeout(() => G.warn && G.warn(`A payment was used twice (on two phones). ${G.money(fx.reduce((t, x) => t + x.amount, 0))} was taken back off invoice #${fx.map(x => (G.get('invoices', x.invoiceId) || {}).num).join(', #')}, which owes it again.`), 1500); }
   };
   function upgrades() {
     // 20 Nov: tax off by default; documents keep the rate they were made with. (Here, not only in G.load,
@@ -1227,6 +1236,9 @@ window.G = window.G || {};
     return d.length === 10 ? '+1' + d : s;
   };
   G.phoneOk = p => !p || /^\+1\d{10}$/.test(String(p));
+  // The Optimize mark (replay Day 4): a short fingerprint of a text (FNV-1a, 32 bits), telling whether two are the same
+  // without keeping either. (G.fingerprint, in history.js, is the importer's own and stays as it is.)
+  G.optMark = s => { let x = 0x811c9dc5; for (const ch of String(s)) { x ^= ch.codePointAt(0); x = Math.imul(x, 0x01000193) >>> 0; } return 'o' + x.toString(16).padStart(8, '0'); };
   G.phoneFmt = p => { const m = /^\+1(\d{3})(\d{3})(\d{4})$/.exec(String(p || '')); return m ? `+1-${m[1]}-${m[2]}-${m[3]}` : String(p || ''); };
 
   // Next visit of a job: the next scheduled date; if only missed visits are left, the oldest missed
