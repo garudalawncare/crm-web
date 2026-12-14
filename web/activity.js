@@ -27,7 +27,7 @@
   const HIDE = new Set(['tombstones', 'deleted', 'allocations']);
   // …and the route's own keeping on a visit (replay Day 4, owner 10 Dec): its place in the drive order, the Optimize mark, taken
   // off the route — never shown as a person's change
-  const SKIP = new Set(['updatedAt', 'updatedBy', 'createdAt', 'by', 'id', 'seq', 'numberedAt', 'order', 'optWith', 'offRoute']);
+  const SKIP = new Set(['updatedAt', 'updatedBy', 'createdAt', 'by', 'id', 'seq', 'numberedAt', 'order', 'orderDay', 'optWith', 'offRoute']);
   const primed = () => !!(P().sync && P().sync.lastOk);   // the first download is done: later rows are live changes
   const ar0 = G.applyRemote;
   G.applyRemote = rows => {

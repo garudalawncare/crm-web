@@ -207,12 +207,21 @@
     // a house number you typed is kept when Google knows only the street (new subdivisions — owner's request, kept from
     // the old address search): "47 Maple Trl" offers "47 Maple Trail, <city>", its map spot the street's, marked approximate
     const typedNum = (String(q).match(/^\s*(\d+[A-Za-z]?)\b/) || [])[1] || '';
-    return (r.suggestions || []).map(x => x.placePrediction).filter(Boolean).map(pp => {
+    const rows = (r.suggestions || []).map(x => x.placePrediction).filter(Boolean).map(pp => {
       const label = String((pp.text && (pp.text.text || pp.text.toString())) || ''), types = pp.types || [];
       if (typedNum && types.includes('route') && !/^\d/.test(label)) return { label: typedNum + ' ' + label, sub: 'house number as typed · map spot is the street', pred: pp, approx: true, num: typedNum };
       return { label, sub: '', pred: pp };
     });
+    return G.cityFirst(q, rows);
   }
+  // A city named in what was typed puts the suggestions in that city first (replay Day 15: "… Brampton" offered another city's
+  // street on top). A suggestion's city is the part after its first comma; the rest keep Google's order.
+  G.cityFirst = (q, rows) => {
+    const typed = ' ' + String(q).toLowerCase().replace(/[^a-z0-9]+/g, ' ') + ' ';
+    const cityOf = r => (String(r.label).split(',')[1] || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const hit = r => { const c = cityOf(r); return !!c && typed.includes(' ' + c + ' '); };
+    return rows.filter(hit).concat(rows.filter(r => !hit(r)));
+  };
   // The picked suggestion's position, and its address written the way the app has always saved one:
   // "number street, city, PROV POSTAL" (no country). `num` replaces the house number (a street-only pick keeps the typed one).
   G.placeAddress = function (parts, formatted, num) {
@@ -243,10 +252,15 @@
     if (out.length >= 8) return out.slice(0, 8);
     let local = []; try { local = await G.addrLocal(q); } catch (e) { /* list unreadable: go on without it */ }
     local.forEach(r => add({ label: r.label, sub: r.sub, lat: r.lat, lng: r.lng, approx: !!r.approx }));
-    if (out.length || local.length || S().addrLookup === false || !G.gkey() || !online()) return out.slice(0, 8);   // Google only when the app and the list have nothing
+    // what the box can say when nothing is offered (replay Day 14-15): 'local' found here, 'off' Google not asked (switched
+    // off, no key, no signal), 'google' Google answered, 'error' Google could not be reached (asked twice)
+    const done = st => { const r = out.slice(0, 8); r.state = st; return r; };
+    if (out.length || local.length) return done('local');   // Google only when the app and the list have nothing
+    if (S().addrLookup === false || !G.gkey() || !online()) return done('off');
     if (S().bizAt !== String(S().address || '').trim()) await G.locateBusiness().catch(() => {});
-    try { (await placesSuggest(q, box)).forEach(add); } catch (e) { /* no suggestions — the address can still be typed out */ }
-    return out.slice(0, 8);
+    for (let i = 0; i < 2; i++) {   // a failed lookup is tried once more before the box says so (Day 14: the first one failed unseen)
+      try { (await placesSuggest(q, box)).forEach(add); return done('google'); } catch (e) { if (i) return done('error'); }
+    }
   };
 
   // Turns an address box into one that suggests as you type. Picking a suggestion also remembers where it is, so the
@@ -259,8 +273,15 @@
     input.setAttribute('autocomplete', 'off');
     let timer = null, seq = 0;
     const close = () => { list.hidden = true; list.innerHTML = ''; };
-    const draw = rows => {
-      if (!rows.length) return close();
+    // what the box says while looking and when nothing comes back (replay Day 14-15), instead of closing in silence
+    const note = (html, retry) => { list.innerHTML = `<div class="ac-note small muted">${html}</div>`; list.hidden = false;
+      list.querySelectorAll('button').forEach(b => { b.onmousedown = e => e.preventDefault(); b.onclick = () => look(retry); }); };
+    const draw = (rows, q) => {
+      if (!rows.length) {
+        if (rows.state === 'error') return note('Couldn’t reach Google for suggestions. <button type="button" class="ac-retry">Try again</button> · or type the full address.', q);
+        if (rows.state === 'google') return note('No match. Check the street and the city.');
+        return close();
+      }
       list.innerHTML = rows.map((r, i) => `<button type="button" class="ac-item" data-i="${i}"><b>${G.h(r.label)}</b>${r.sub ? `<small>${G.h(r.sub)}</small>` : ''}</button>`).join('')
         + (rows.some(r => r.pred) ? '<div class="ac-by">Powered by Google</div>' : '');
       list.hidden = false;
@@ -285,9 +306,15 @@
       const q = input.value.trim();
       clearTimeout(timer);
       if (q.length < 3) return close();
-      const mine = ++seq;
-      timer = setTimeout(async () => { const rows = await G.addrSuggest(q, input); if (mine === seq) draw(rows); }, 350);
+      timer = setTimeout(() => look(q), 350);
     });
+    async function look(q) {
+      const mine = ++seq;
+      const slow = setTimeout(() => { if (mine === seq) note('Looking up…'); }, 250);   // shown only when the answer is slow
+      let rows; try { rows = await G.addrSuggest(q, input); } catch (e) { rows = []; rows.state = 'error'; }
+      clearTimeout(slow);
+      if (mine === seq && input.value.trim() === q) draw(rows, q);
+    }
     input.addEventListener('blur', () => setTimeout(close, 180));
   };
   // Copy a picked address's position onto a property (or a route place). A new address with no picked position: looked up

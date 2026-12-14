@@ -86,6 +86,10 @@
     }
   }
   G.personSync = personSync;
+  // Have this person's own settings been read from the server yet (replay Day 13: right after a reload the web showed the
+  // default start and end for a moment, and a route optimized for Home looked changed)? Without sync, or once read, or when
+  // the server cannot answer (before 023), yes.
+  G.personSettled = () => !(G.syncOn && G.syncOn()) || !!PS().gotAt || !!PS().error;
 
   // ---- Step 3 build 8: the person on this phone ----
   // Their membership (app id, name, role) is kept on the phone (G.phone().me) for the "by" stamps and what the screens show;

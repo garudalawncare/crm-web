@@ -9,6 +9,32 @@
   G.setTitle = t => { $('#title').textContent = t; };
   G.notFound = () => G.empty('Not found — it may have been deleted.');
   G.go = hash => { if (location.hash === hash) G.render(); else location.hash = hash; };
+  // The address without its "?…" part (Schedule and Route keep their day and view there: replay Day 13-15, owner 14 Dec).
+  G.hashPath = () => location.hash.split('?')[0];
+  G.hashQuery = () => new URLSearchParams(location.hash.split('?')[1] || '');
+  // Schedule (its view and day) and Route (its day) keep their place in the address, so a reload or Back returns to it;
+  // nothing is stored. The address is read when it changed from outside (a reload, Back, a link), and written after every
+  // redraw of those screens without adding a history step. Today is left out, so a tab opened next morning shows that day.
+  const PLACED = { schedule: ['view', 'day'], route: ['day'] };
+  let placeQs = null;
+  const isDay = d => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d || ''); if (!m) return false;   // a real calendar date only (not 2026-13-45)
+    const x = new Date(+m[1], +m[2] - 1, +m[3]); return x.getFullYear() === +m[1] && x.getMonth() === +m[2] - 1 && x.getDate() === +m[3]; };
+  function placeIn(name) {
+    const qs = location.hash.split('?')[1] || '';
+    if (!PLACED[name] || qs === placeQs) return;
+    const q = new URLSearchParams(qs), view = q.get('view'), day = q.get('day');
+    if (name === 'schedule' && ['day', 'week', 'month'].includes(view)) G.state.tab.sched = view;
+    if (isDay(day)) G.state.day = day; else if (q.has('day') || (qs && !day)) G.state.day = G.today();
+  }
+  function placeOut(name) {
+    if (!PLACED[name]) { placeQs = null; return; }
+    const q = new URLSearchParams(), day = G.state.day || G.today();
+    if (name === 'schedule') q.set('view', G.state.tab.sched || 'day');
+    if (day !== G.today()) q.set('day', day);
+    const qs = q.toString(), want = G.hashPath() + (qs ? '?' + qs : '');
+    placeQs = qs;
+    if (location.hash !== want) history.replaceState(history.state, '', want);
+  }
   G.needCustomer = () => { if (G.all('customers').length) return true; G.warn('Add a customer first'); G.customerForm(); return false; };
   G.chips = (key, opts, cur) => `<div class="chips">${opts.map(([k, t]) => `<button class="chip ${k === cur ? 'on' : ''}" data-act="filter" data-key="${key}" data-val="${k}">${t}</button>`).join('')}</div>`;
 
@@ -50,7 +76,7 @@
 
   G.render = function (keepScroll = true, bg = false) {
     bgWant = false;   // the screen is drawn fresh: nothing held back is still owed
-    const parts = (location.hash.replace(/^#\/?/, '') || 'home').split('/');
+    const parts = (G.hashPath().replace(/^#\/?/, '') || 'home').split('/');
     // Login-first (stage L1): with no sign-in remembered on this phone, every address shows the sign-in page (Join a team
     // stays open: an invite signs in too). The web version has its own gate (web/web.js). An expired sign-in is still
     // remembered: the books open and the app asks to sign in again only to sync.
@@ -60,6 +86,7 @@
     const same = route.name === name && route.id === (parts[1] || null);
     if (route.name !== name && G.ticked) G.ticked.clear();   // ticked visits belong to the screen they were ticked on
     route = { name, id: parts[1] || null };
+    placeIn(name);
     // Build 10: a crew login has its own My visits, visit page and More, and opens nothing else (no money, no customers).
     const crew = G.crewMode && G.crewMode(), crewShut = crew && !G.CREW_VIEWS.has(name);
     const v = (crew && G.views['crew_' + name]) || G.views[name], y = window.scrollY;
@@ -86,6 +113,7 @@
     if (det.length) { const m = new Map(det); root.querySelectorAll('details').forEach(d => { const k = dKey(d); if (m.has(k) && (bg || m.get(k))) d.open = m.get(k); }); }
     if (scr.length) { const m = new Map(scr.map(([k, t, l]) => [k, [t, l]])); panels(root).forEach(([k, el]) => { const v = m.get(k); if (v) { el.scrollTop = v[0]; el.scrollLeft = v[1]; } }); }
     if (v.after && !shut && !spaced) v.after(root, route.id);
+    placeOut(name);
     document.querySelectorAll('.tabbar a').forEach(a => a.classList.toggle('on', a.dataset.tab === v.tab));
     badge(crew); connMark();
     $('#backBtn').hidden = TOP.includes(name);

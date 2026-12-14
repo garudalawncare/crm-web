@@ -17,7 +17,7 @@
   G.crewMode = () => G.role() === 'crew';
 
   // ---------- crew: My visits ----------
-  const byWhen = (a, b) => a.date.localeCompare(b.date) || (a.time || '99').localeCompare(b.time || '99') || (+a.order || 0) - (+b.order || 0);
+  const byWhen = (a, b) => a.date.localeCompare(b.date) || (a.time || '99').localeCompare(b.time || '99') || (+G.ord(a) || 0) - (+G.ord(b) || 0);
   V.crew_home = {
     title: 'My visits', tab: 'home',
     render() {

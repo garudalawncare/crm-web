@@ -134,7 +134,7 @@
     if (G.fillPhotos) G.fillPhotos(right);
     G.setTitle(V[name].title || '');
   }
-  const listOf = () => { const n = (location.hash.replace(/^#\/?/, '') || '').split('/')[0]; return K[n] ? n : ''; };
+  const listOf = () => { const n = (G.hashPath().replace(/^#\/?/, '') || '').split('/')[0]; return K[n] ? n : ''; };
   function choose(tr) {
     if (!tr) return; const name = listOf(), k = K[name];
     if (k && k.rec && split() && tr.dataset.id && !k.link) { G.state.wtKeep = { name, y: window.scrollY }; location.hash = '#/' + name + '/' + tr.dataset.id; return; }

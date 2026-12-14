@@ -573,7 +573,7 @@
   G.SPACE = { backup: 'Backup & restore', import: 'Importing from your old app', past: 'Past seasons',
     settings: 'Business settings', docset: 'Invoice look', fields: 'Custom fields', leadset: 'Leads settings' };
   G.spaceOpen = () => Date.now() < openUntil;
-  const here = () => (location.hash.replace(/^#\/?/, '') || '').split('/')[0];
+  const here = () => (G.hashPath().replace(/^#\/?/, '') || '').split('/')[0];
   G.spaceClose = () => { const was = openUntil > 0; openUntil = 0; clearTimeout(closer);
     if (was && (G.SPACE[here()] || here() === 'settings') && !G.sheetOpen()) G.render(); };
   const opened = () => { openUntil = Date.now() + OPEN_MS; clearTimeout(closer); closer = setTimeout(G.spaceClose, OPEN_MS + 50); return true; };

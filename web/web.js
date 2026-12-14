@@ -155,7 +155,7 @@
   ];
   const shown = () => NAV.filter(x => !x[4] || x[4]());   // Team and Settings for the roles that use them
   G.webNav = () => shown().map(x => x[0]);
-  const routeName = () => { const n = (location.hash.replace(/^#\/?/, '') || 'home').split('/')[0]; return V[n] ? n : 'home'; };
+  const routeName = () => { const n = (G.hashPath().replace(/^#\/?/, '') || 'home').split('/')[0]; return V[n] ? n : 'home'; };
   function frame() {
     const side = $('#webSide'); if (!side) return;
     const st = G.webState(), a = P().auth || {}, m = a.access ? member(a) : null, n = routeName();

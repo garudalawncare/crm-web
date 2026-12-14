@@ -941,7 +941,7 @@ window.G = window.G || {};
   // Worked out from the quote each time, so nothing has to be kept in step.
   G.jobMayBill = j => G.jobInvoices(j.id).some(i => i.status === 'draft') ||
     ((j.billing === 'per_visit' || j.billing === 'monthly') ? G.uninvoicedVisits(j.id).length > 0
-      : j.billing === 'fixed' ? (!G.jobInvoices(j.id).some(i => i.status !== 'void') && (j.status === 'completed' || G.jobVisits(j.id).some(v => v.status === 'done')))
+      : j.billing === 'fixed' ? (!G.fixedPriceBilled(j) && (j.status === 'completed' || G.jobVisits(j.id).some(v => v.status === 'done')))
         || G.jobVisits(j.id).some(v => v.status === 'done' && !v.invoiceId && (v.extras || []).length)
       : false);
   G.quoteHolds = q => {
@@ -1057,8 +1057,18 @@ window.G = window.G || {};
   G.uninvoicedVisits = jid => db.visits.filter(v => v.jobId === jid && v.status === 'done' && !v.invoiceId).sort((a, b) => a.date.localeCompare(b.date));
   // Monthly billing: only visits from months that have finished are ready (billed on the 1st).
   G.billableVisits = j => { const vs = G.uninvoicedVisits(j.id); return j.billing === 'monthly' ? vs.filter(v => v.date < today().slice(0, 7) + '-01') : vs; };
+  // Has a fixed-price job's price been billed? Lines made since 15 Dec say which part of the job they bill (part: 'price' or
+  // 'extra'); an older invoice of the job counts as having billed its price, as before.
+  const jobLines = (i, j) => (i.items || []).filter(it => it.jobId === j.id);
+  const heldPrice = (i, j) => { const ls = jobLines(i, j); return ls.some(it => it.part) ? ls.some(it => it.part === 'price') : (i.jobIds || []).includes(j.id); };
+  // A visit's place in its day's route counts only on the day it was given (replay Day 13: a visit moved to another day
+  // carried its old place, made that day look "in order" and pushed the rest under Not in the route). Places given before
+  // 15 Dec carry no day: they count unless the visit was moved.
+  G.ord = v => v.order != null && (v.orderDay ? v.orderDay === v.date : !v.moved) ? v.order : null;
+  G.setOrder = (v, i) => { v.order = i; v.orderDay = v.date; };
+  G.fixedPriceBilled = j => G.jobInvoices(j.id).some(i => i.status !== 'void' && heldPrice(i, j));
   G.jobReadyToInvoice = j => j.status !== 'cancelled' && (((j.billing === 'per_visit' || j.billing === 'monthly') && G.billableVisits(j).length > 0) ||
-    (j.billing === 'fixed' && ((!G.jobInvoices(j.id).some(i => i.status !== 'void') && (j.status === 'completed' || G.jobVisits(j.id).some(v => v.status === 'done')))
+    (j.billing === 'fixed' && ((!G.fixedPriceBilled(j) && (j.status === 'completed' || G.jobVisits(j.id).some(v => v.status === 'done')))
       || G.jobVisits(j.id).some(v => v.status === 'done' && !v.invoiceId && (v.extras || []).length))));
   // range (optional, the bulk page's "More", Sunday pack 14 Dec): only work done from … to … (a visit's date; a fixed-price
   // job by the date of its last finished visit). Each row also says which voided invoices its work was on before (voided):
@@ -1072,7 +1082,7 @@ window.G = window.G || {};
       const data = G.buildInvoiceFromJobs(cid, jobs, range);
       const dates = data.visitIds.map(id => (G.get('visits', id) || {}).date).filter(Boolean).sort();
       const vd = voidedWork(data), some = vd.nums.length > 0;
-      const others = { visits: new Set(data.visitIds.filter(id => !vd.visits.has(id))), jobs: new Set(data.jobIds.filter(id => !vd.jobs.has(id) && (G.get('jobs', id) || {}).billing === 'fixed')) };
+      const others = { visits: new Set(data.visitIds.filter(id => !vd.visits.has(id))), jobs: new Set(data.items.filter(it => it.part === 'price' && !vd.jobs.has(it.jobId)).map(it => it.jobId)) };
       const part = (withNew, withVoided) => withNew && withVoided ? data : !withNew && !withVoided ? null
         : G.buildInvoiceFromJobs(cid, jobs, range, withNew ? vd : others);
       const newData = some ? part(true, false) : data, voidData = some ? part(false, true) : null;
@@ -1083,12 +1093,12 @@ window.G = window.G || {};
   };
   // The visits (and fixed-price jobs) of this work that a voided invoice held, and that invoice's numbers.
   function voidedWork(data) {
-    const vs = new Set(data.visitIds), js = new Set(data.jobIds.filter(id => (G.get('jobs', id) || {}).billing === 'fixed'));
+    const vs = new Set(data.visitIds), js = new Set(data.items.filter(it => it.part === 'price').map(it => it.jobId));
     const held = i => [...(i.visitsAtVoid || []), ...(lineVisits(i.items) || [])];
     const out = { visits: new Set(), jobs: new Set(), nums: [] };
     db.invoices.filter(i => i.status === 'void').forEach(i => { let hit = false;
       held(i).forEach(id => { if (vs.has(id)) { out.visits.add(id); hit = true; } });
-      (i.jobIds || []).forEach(id => { if (js.has(id)) { out.jobs.add(id); hit = true; } });
+      js.forEach(id => { const j = G.get('jobs', id); if (j && heldPrice(i, j)) { out.jobs.add(id); hit = true; } });
       const n = i.num ? String(i.num) : 'draft'; if (hit && !out.nums.includes(n)) out.nums.push(n); });
     return out;
   }
@@ -1130,7 +1140,7 @@ window.G = window.G || {};
   };
   G.visitsOn = date => db.visits.filter(v => v.date === date && (G.get('jobs', v.jobId) || {}).status !== 'cancelled')
     // Drive order first (stops not given a place yet come after them), then by time.
-    .sort((a, b) => (a.order == null ? 1e9 : a.order) - (b.order == null ? 1e9 : b.order) || (a.time || '99').localeCompare(b.time || '99'));
+    .sort((a, b) => (G.ord(a) == null ? 1e9 : G.ord(a)) - (G.ord(b) == null ? 1e9 : G.ord(b)) || (a.time || '99').localeCompare(b.time || '99'));
 
   // Build one invoice for a customer from everything ready to bill on the given jobs.
   // skip (optional): { visits, jobs } (Sets) left out — the bulk page bills a customer's new work and the work that was on a
@@ -1159,16 +1169,18 @@ window.G = window.G || {};
         });
         jobIds.push(j.id);
       } else if (j.billing === 'fixed') {
-        if (skip && skip.jobs.has(j.id)) return;
+        // A fixed-price job is billed in pieces: its price once, and each finished visit with its extras (replay Day 13-15,
+        // owner 14 Dec). skip.jobs leaves out the price, skip.visits a visit: work a voided invoice held waits on its own,
+        // and an extra on a visit finished after that void is new work, billed with the rest.
         const done = G.jobVisits(j.id).filter(v => v.status === 'done' && !v.invoiceId);
         if (range && !inR((done[done.length - 1] || {}).date || (j.completedAt ? String(j.completedAt).slice(0, 10) : ''))) return;
+        const mine = done.filter(sv), price = !G.fixedPriceBilled(j) && !(skip && skip.jobs.has(j.id));
         // The fixed price is billed once; extras added on any visit are always billed too, also after
         // the job's own invoice was made (never silently unbilled — CRM study, D4).
-        const billedBefore = G.jobInvoices(j.id).some(i => i.status !== 'void');
-        if (!billedBefore) { j.items.forEach(it => items.push(Object.assign({}, it, { date: (done[done.length - 1] || {}).date || '', where, jobId: j.id, visitIds: done.map(v => v.id) }))); discount += jobDisc(j); }
-        done.forEach(v => (v.extras || []).forEach(it => items.push({ desc: it.desc, qty: +it.qty || 1, price: +it.price || 0, taxable: it.taxable !== false, date: v.date, where, jobId: j.id, visitIds: [v.id] })));
-        done.forEach(v => visitIds.push(v.id));
-        jobIds.push(j.id);
+        if (price) { j.items.forEach(it => items.push(Object.assign({}, it, { date: (done[done.length - 1] || {}).date || '', where, jobId: j.id, visitIds: mine.map(v => v.id), part: 'price' }))); discount += jobDisc(j); }
+        mine.forEach(v => (v.extras || []).forEach(it => items.push({ desc: it.desc, qty: +it.qty || 1, price: +it.price || 0, taxable: it.taxable !== false, date: v.date, where, jobId: j.id, visitIds: [v.id], part: 'extra' })));
+        mine.forEach(v => visitIds.push(v.id));
+        if (price || mine.length) jobIds.push(j.id);
       }
     });
     // Each job brings its own discount in dollars (the same amount the job page shows, per visit for
