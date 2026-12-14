@@ -11,8 +11,8 @@ html.web-out .tabbar,html.web-out .websidebar,html.web-out #searchBtn,html.web-o
 .web-gate{max-width:460px;margin:var(--s5,24px) auto}
 
 .websidebar{display:none}
-.web-live{font-size:var(--fs-caption);opacity:.92;white-space:nowrap;margin-right:var(--s2)}
-.web-live.bad{color:#ffd9d6;font-weight:700}
+.web-live{background:none;border:0;padding:0 var(--s2);min-height:var(--tap);font-size:18px;line-height:1;color:#ff5a4f;cursor:pointer;margin-right:var(--s1)}
+.web-live[hidden]{display:none}
 .web-new{position:fixed;right:var(--s4);bottom:var(--s4);z-index:90;display:flex;align-items:center;gap:var(--s3);background:var(--ink);color:#fff;border-radius:var(--r-md,10px);padding:var(--s2) var(--s3);box-shadow:0 6px 24px rgba(0,0,0,.25)}
 
 @media (min-width:900px){

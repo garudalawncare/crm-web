@@ -41,7 +41,7 @@
       ['Last activity', l => +l.statusAt || +l.created || 0, l => h(day(G.iso(new Date(+l.statusAt || +l.created || Date.now()))))],
       ['Quoted', l => l.quotedPrice != null ? +l.quotedPrice : null, l => l.quotedPrice != null ? money(+l.quotedPrice) : '', 'num']] },
     invoices: { rec: 'invoice', cols: [
-      ['Number', i => +i.num || 0, i => h(G.docNo(i))],
+      ['Number', i => +i.num || 0, i => h(G.listNo ? G.listNo(i) : G.docNo(i))],   // number first, no "#" (owner, 13 Dec)
       ['Customer', i => G.customer(i.customerId).name],
       ['Issued', i => i.issued || '', i => h(day(i.issued))],
       ['Due', i => i.due || '', i => h(day(i.due))],

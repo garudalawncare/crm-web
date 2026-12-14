@@ -91,6 +91,8 @@
   });
   G.saved = f => { if (!f) return; f._dirty = false; const b = keepSave(f); if (b) { b.classList.add('clean'); G.fb(b, 'ok'); } };
   G.unsavedForm = () => [...document.querySelectorAll('#view form[data-keep]')].find(f => f._dirty) || null;
+  // A tap anywhere but on the toast's own buttons also closes it (the tap still reaches what is under it).
+  document.addEventListener('pointerdown', e => { const t = $('#toast'); if (t && !t.hidden && !(e.target.closest && e.target.closest('#toast .toast-btn'))) { t.hidden = true; clearTimeout(toastTimer); } }, true);
   function showToast(msg, actionLabel, fn, label2, fn2) {
     const t = $('#toast'); t.innerHTML = ''; t.hidden = false;
     const m = document.createElement('span'); m.textContent = msg; t.appendChild(m);
@@ -237,14 +239,22 @@
       pop.querySelector('#cpX').onclick = () => pop.remove();
       pop.querySelector('#cpNew').onclick = () => {
         pop.innerHTML = `<h2>New customer</h2>${G.fld('Name *', 'ncName', q.value && !/\d{3}/.test(q.value) ? q.value : '', 'text', 'id="ncName"')}${G.fld('Phone', 'ncPhone', /\d{3}/.test(q.value) ? G.phoneFmt(G.phoneClean(q.value)) : '', 'tel', 'id="ncPhone" data-phone placeholder="+1-000-000-0000"')}${G.fld('Service address', 'ncAddr', '', 'text', 'id="ncAddr"')}
+          <form id="ncMore" autocomplete="off"><details><summary class="more-sum">More details…</summary>
+            <div class="grid2">${G.fld('Mobile', 'phone2', '', 'tel', 'placeholder="+1-000-000-0000" data-phone')}${G.fld('Email', 'email', '', 'email')}</div>
+            ${G.fld('Price per cut ($, optional)', 'pricePerCut', '', 'number', 'step="0.01" inputmode="decimal"')}
+            ${G.customerMoreHtml ? G.customerMoreHtml({ tags: [] }, true) : ''}</details></form>
           <div class="actions"><button type="button" class="btn alt" id="ncX">Cancel</button><button type="button" class="btn" id="ncOk">Add customer</button></div>`;
+        pop.querySelector('#ncMore').onsubmit = e => { e.preventDefault(); pop.querySelector('#ncOk').click(); };
         G.wireAddress(pop.querySelector('#ncAddr'));
         pop.querySelector('#ncX').onclick = () => pop.remove();
         pop.querySelector('#ncOk').onclick = () => {
           const name = pop.querySelector('#ncName').value.trim(); if (!name) { G.warn('Enter a name'); return; }
           const addr = pop.querySelector('#ncAddr').value.trim();
           const c = G.add('customers', { name, phone: G.phoneClean(pop.querySelector('#ncPhone').value), billingAddress: addr, tags: [], created: G.today() });
-          if (addr) { const prop = G.add('properties', { customerId: c.id, address: addr, type: 'Single family', pricePerCut: 0, created: G.today() }); G.addrCoords(pop.querySelector('#ncAddr'), prop); }
+          // the optional details, as the full customer form takes them (nothing filled in: nothing changes)
+          const fd = new FormData(pop.querySelector('#ncMore')), ppc = +fd.get('pricePerCut') || 0;
+          if (G.customerMoreRead) { G.customerMoreRead(c, fd); if (!c.billingAddress) c.billingAddress = addr; }
+          if (addr) { const prop = G.add('properties', { customerId: c.id, address: addr, type: 'Single family', pricePerCut: ppc, created: G.today() }); G.addrCoords(pop.querySelector('#ncAddr'), prop); }
           G.save(); choose(c); pop.remove();
         };
       };
@@ -635,6 +645,13 @@
     });
     // A drag must not also count as a tap on the row.
     list.addEventListener('click', e => { const r = e.target.closest('.row'); if (r && r.dataset.justDragged) { e.stopPropagation(); e.preventDefault(); } }, true);
+    // Holding a row to move it never selects its words (no Copy / Select all / Web search menu) nor drags a copy of
+    // them over the other rows (Sunday pack, group 3). The words are made unselectable in the stylesheet (.drag-list).
+    list.classList.add('drag-list');
+    const inRow = e => { const t = e.target && (e.target.nodeType === 1 ? e.target : e.target.parentElement); return !!(t && t.closest('.row[data-drag-id]') && !t.closest('input,textarea,select')); };
+    list.addEventListener('contextmenu', e => { if (inRow(e)) e.preventDefault(); });
+    list.addEventListener('dragstart', e => { if (inRow(e)) e.preventDefault(); });
+    list.addEventListener('selectstart', e => { if (inRow(e)) e.preventDefault(); });
   };
 
   // Swipe a row sideways (N10): right = acts.right(row), left = acts.left(row). The action strip slides out

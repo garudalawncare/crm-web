@@ -226,6 +226,12 @@ table.items tr.opt td{color:var(--muted)}
 .sheet-wrap{position:fixed;inset:0;z-index:50;background:rgba(15,30,18,.45);display:flex;align-items:flex-end;justify-content:center}
 .sheet{position:relative;background:#fff;width:100%;max-width:640px;max-height:94vh;overflow:auto;border-radius:var(--r-lg) var(--r-lg) 0 0;padding:var(--s4) var(--s4) calc(var(--s4) + var(--safe-b));overscroll-behavior:contain}
 .sheet h2{margin:0 0 var(--s3);font-size:var(--fs-title)}
+/* Search everything: the box stays at the top of its sheet while the results below it change (typed text never slides
+   behind the keyboard, the sheet never jumps) */
+.sheet .sheet-top{position:sticky;top:calc(-1 * var(--s4));z-index:2;background:#fff;margin:calc(-1 * var(--s4)) calc(-1 * var(--s4)) var(--s2);padding:var(--s4) var(--s4) var(--s2)}
+.sheet .sheet-top .search{margin:0}
+/* rows that move by holding them: their words are not selectable, and pressing gives no Copy / Web search menu */
+.drag-list .row[data-drag-id],.drag-list .row[data-drag-id] *{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-user-drag:none}
 .sheet .section-h h2{margin:0;font-size:var(--fs-caption)}
 .sheet .section-h{margin:var(--s4) 0 var(--s2)}
 .fld{display:block;margin-bottom:var(--s3);min-width:0}
@@ -399,7 +405,8 @@ table.items td.d{overflow-wrap:anywhere}
 .map-pin{display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:var(--gold);color:#fff;font-weight:700;font-size:var(--fs-label);border:3px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.35)}
 .map-pin.done{background:var(--green)}
 .map-pin.end{background:var(--ink);border-radius:8px}
-.row.route-end{background:var(--bg)}.row.route-end .avatar{background:var(--ink);color:#fff;font-weight:700}
+.route-ends{display:flex;align-items:center;gap:var(--s2);margin:var(--s2) 0}
+.route-ends .route-end{flex:1 1 0;min-width:0;min-height:var(--tap);background:var(--bg);border:1px solid var(--line);border-radius:var(--r-sm);padding:0 var(--s3);text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:inherit;font-size:var(--fs-secondary);color:var(--ink)}
 /* a finished stop reads as finished */
 .row-done .main b,.row-done .main small{text-decoration:line-through;color:var(--muted)}
 /* stop numbers: the list and the map use the same ones */
@@ -585,3 +592,8 @@ input.fb-ok,select.fb-ok{border-color:var(--green)!important;box-shadow:0 0 0 2p
 .xl-t th,.xl-t td{border:1px solid var(--line);padding:4px 8px;white-space:nowrap;text-align:left}
 .xl-t th{background:var(--sage-soft);position:sticky;top:0}
 .xl-t td.n{text-align:right;font-variant-numeric:tabular-nums}
+.list .row.sub-row{padding-left:var(--s5);background:var(--bg)}
+.conn-dot{background:none;border:0;padding:0 var(--s2);min-height:var(--tap);font-size:18px;line-height:1;color:#ff5a4f;cursor:pointer}
+.conn-dot[hidden]{display:none}
+/* A toast never catches a tap meant for what is under it (audit, 15 Dec: a proven cause of dead taps); only its own buttons do */
+.toast{pointer-events:none}.toast .toast-btn{pointer-events:auto}

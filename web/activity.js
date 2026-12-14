@@ -178,6 +178,7 @@
   if (V.home) {
     const home0 = V.home.render;
     V.home.render = function (id) {
+      if (!G.show('todayActivity')) return home0.call(this, id);   // its own tick in Display (Sunday pack)
       const recent = grouped(live.slice(0, 40)).slice(0, 5);
       const strip = `<div class="card act-strip"><div class="head-row"><h3 class="grow">Activity · live</h3><a class="small" href="#/activity">All activity ›</a></div>
         ${recent.length ? `<div class="list">${recent.map(e => line(e, true)).join('')}</div>` : '<p class="small muted">Changes from the team appear here as they happen.</p>'}</div>`;

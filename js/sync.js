@@ -23,6 +23,70 @@
     clearTimeout(timer); due = at; timer = setTimeout(() => { timer = null; due = 0; G.syncNow().catch(() => {}); }, ms || 20000); };
   G.syncNow = () => { if (running) return running; running = run().finally(() => { running = null; }); return running; };
 
+  // ---- The account rule (owner's decision 8 Dec 2026, built on his go of 14 Dec): a person's own settings ----
+  // Kept on the server for the person signed in (023: person_settings, only they read and write it), so they are the same on
+  // their phone and on the web, and come back after the web's tab is closed. This device keeps its last copy (it works
+  // offline as before); each setting carries the time of the save that changed it, and the later change wins, setting by
+  // setting. Text size is two settings, one for phones and one for the web. The business's yard is a business setting
+  // (S.yard); the home address is the person's own. Never here: the device's locks (PIN, fingerprint, trust, the backup
+  // password), its connection and sync bookkeeping, facts and caches about it (Google's road table among them).
+  const PERSON = ['fsScale', 'show', 'monthViewStyle', 'routeMapOpen', 'addrLookup', 'arrivalNudge', 'notifyMorning', 'notifyTime', 'notifyOverdue',
+    'notifyQuotes', 'notifyReminders', 'routeStart', 'routeEnd', 'avoidTolls', 'home', 'seenTeamDeletes', 'timer'];
+  G.PERSON_KEYS = PERSON;
+  const PERSON_EVERY = 120000;   // with nothing to send, the server's copy is read at most every 2 minutes (the web syncs every ~10 s)
+  const srvKey = k => (k === 'fsScale' && G.WEB ? 'fsScaleWeb' : k);
+  const pGet = k => { const v = k === 'home' ? (P().places || {}).home : P()[k]; return v === undefined ? null : v; };
+  const pSet = (k, v) => { const d = P(); if (k === 'home') d.places = Object.assign({}, d.places || {}, { home: v }); else if (v === null) delete d[k]; else d[k] = v; };
+  const js = v => JSON.stringify(v === undefined ? null : v);
+  const PS = () => P().person || (P().person = { at: {}, seen: {}, pending: {} });
+  // A save that changed one of them: it is stamped with that time and waits to go up.
+  function personScan() {
+    const ps = PS(), now = Date.now();
+    PERSON.forEach(k => { const j = js(pGet(k)); if (!(k in ps.seen)) { ps.seen[k] = j; return; } if (ps.seen[k] !== j) { ps.seen[k] = j; ps.at[k] = now; ps.pending[k] = 1; } });
+  }
+  G.onFlush.push(personScan);   // stamped as the save is written, the same moment as the records changed with it
+  G.personWaiting = () => Object.keys(PS().pending);   // for the screens and the tests
+  // The server's copy: a setting newer than this device's, and not changed here since, is taken. A setting the server does
+  // not have yet is offered by a phone that held it before this build (as the oldest of all, so any real change elsewhere
+  // wins); the web, and a phone someone else signed in on, start from the server's copy.
+  function personTake(data) {
+    const ps = PS(); let changed = false;
+    PERSON.forEach(k => { const x = data[srvKey(k)];
+      if (!x || typeof x !== 'object') { if (!G.WEB && !ps.noOffer && !(k in ps.at) && pGet(k) != null) { ps.at[k] = 1; ps.pending[k] = 1; } return; }
+      const at = +x.at || 0; if (at <= (+ps.at[k] || 0)) return;   // not newer than this device's (a change here waiting to go up is newer)
+      ps.at[k] = at; if (js(x.v) !== ps.seen[k]) { pSet(k, x.v); ps.seen[k] = js(pGet(k)); changed = true; } });
+    if (changed) { G.fixSettings(G.db().settings); PERSON.forEach(k => { ps.seen[k] = js(pGet(k)); }); G.save(); if (G.applyScale) G.applyScale(); }
+    return changed;
+  }
+  G.personTake = personTake;   // for the tests
+  async function personSync(c, a) {
+    const ps = PS(), uid = (a && a.userId) || '';
+    if (ps.user && uid && ps.user !== uid) { P().person = { at: {}, seen: {}, pending: {}, user: uid, noOffer: true }; return personSync(c, a); }   // another person on this device
+    if (uid) ps.user = uid;
+    // the business's yard was this device's until 14 Dec: it becomes the business's (those who may change business settings).
+    // The device's own copy goes only when it was moved, or matches the business's; otherwise it stays (the fallback while the
+    // business has none; when the two differ, the Start/End sheet says so once) — never deleted in silence (audit, 15 Dec).
+    const pl = P().places; if (pl && pl.yard) { const S = G.db().settings;
+      if (!S.yard && G.can('settings')) { S.yard = pl.yard; delete pl.yard; G.save(); }
+      else if (S.yard && G.sameAddr && G.sameAddr(S.yard, pl.yard)) { delete pl.yard; G.save(); } }
+    personScan();
+    for (let round = 0; round < 2; round++) {
+      const keys = Object.keys(ps.pending);
+      if (!keys.length && ps.gotAt && Date.now() - ps.gotAt < PERSON_EVERY) return;
+      let r; const sentAt = {};
+      if (keys.length) { const ch = {}; keys.forEach(k => { sentAt[k] = +ps.at[k] || 1; ch[srvKey(k)] = { v: pGet(k), at: sentAt[k] }; });
+        r = await c.rpc(a, 'person_settings_put', { p_changes: ch }); }
+      else r = await c.rpc(a, 'person_settings_get', {});
+      // an older server (before 023) or no signal: nothing else is held up; tried again at the next sync
+      if (!r || !r.ok || !r.data || typeof r.data !== 'object') { ps.error = (r && r.error) || 'not answered'; return; }
+      keys.forEach(k => { if (+ps.at[k] === sentAt[k]) delete ps.pending[k]; });
+      delete ps.error; ps.gotAt = Date.now();
+      personTake(r.data);
+      if (!Object.keys(ps.pending).length) return;   // a phone's own settings offered just now go up in the same sync
+    }
+  }
+  G.personSync = personSync;
+
   // ---- Step 3 build 8: the person on this phone ----
   // Their membership (app id, name, role) is kept on the phone (G.phone().me) for the "by" stamps and what the screens show;
   // the server checks every request anyway. Read again at every sync: a removal or a role change shows here first.
@@ -56,7 +120,7 @@
     P().me = null; P().team = null; P().photoSync = null;
     G.save(); await G.flush(); await G.photosErase().catch(() => {});   // build 10: photos taken since this start too
     setTimeout(() => G.warn(`You were removed from ${x.business_name || 'the business'}. This phone’s copy of its customers, work and money has been erased, and it no longer syncs.`), 300);
-    try { G.render(); } catch (e) { /* not on screen */ }
+    try { G.bgRender(); } catch (e) { /* not on screen */ }
   };
   const teamAge = 3600e3;
   // Answers whether the team list is fresh from the server (false when the server could not be reached or refused).
@@ -129,6 +193,7 @@
     const c = cli(), b = sy.business;
     const stop = await checkMember(c, a, sy); if (stop) return stop;
     await G.flush();
+    try { await personSync(c, a); } catch (e) { PS().error = String(e && e.message || e); }   // the person's own settings (023): never holds the books up
     // Build 10: crew sync through crew_push and crew_view (below), never push / pull.
     if (G.role() === 'crew') return crewRun(c, a, sy);
     if (sy.fromCrew) {   // was crew until now: what waited was made on trimmed copies and is not sent; the server's copy, as this role sees it
@@ -137,7 +202,7 @@
       sy.lastOk = Date.now(); sy.lastError = ''; sy.lastPushed = 0;
       setTimeout(() => G.warn(`Your role is now ${G.ROLE_NAME[G.role()] || G.role()}. This phone took the business’s data again, as your role sees it.${lost ? ` ${lost} change${lost > 1 ? 's' : ''} made as crew and not sent yet ${lost > 1 ? 'were' : 'was'} not sent.` : ''}`), 300);
       await teamNames(c, a, sy.business, false); await heldRefresh(c, a, sy.business);
-      G.save(); G.render(); G.photoSyncSoon(500); return { ok: true, pushed: 0, pulled: sy.lastPulled };
+      G.save(); G.bgRender(); G.photoSyncSoon(500); return { ok: true, pushed: 0, pulled: sy.lastPulled };
     }
     // (1) numbers from the server for documents ready to issue
     const n1 = await numberWaiting(c, a, b); if (!n1.ok) return fail(sy, n1);
@@ -216,7 +281,7 @@
       setTimeout(() => G.warn(why === 'role' ? `Your role is now ${G.ROLE_NAME[G.role()] || G.role()}. This phone took the business’s data again, as your role sees it.` : why === 'restore' ? 'This phone now holds the business’s books as the server has them.' : 'This phone took the business’s data again for the person now signed in.'), 300); }
     await teamNames(c, a, b, false);
     await heldRefresh(c, a, b);
-    G.save(); G.render();
+    G.save(); G.bgRender();
     if (pulled && G.cleanPhotos) G.cleanPhotos().catch(() => {});   // photos that records from the server no longer point to (a deleted photo, Remove for good)
     G.photoSyncSoon(500);   // photos after the records, in the background (build 5)
     if (again) G.syncSoon(1500);   // build 10 fix: visits a server without 015 refused as patches go whole, soon
@@ -311,7 +376,7 @@
     if (sy.redownload) { const why = sy.redownload; await redownload(c, a, sy);
       setTimeout(() => G.warn(why === 'role' ? `Your role is now ${G.ROLE_NAME[G.role()] || G.role()}. This phone took the business’s data again, as your role sees it.` : why === 'restore' ? 'This phone now holds the business’s books as the server has them.' : 'This phone took the business’s data again for the person now signed in.'), 300); }
     await teamNames(c, a, b, false);
-    G.save(); G.render();
+    G.save(); G.bgRender();
     if (G.cleanPhotos) G.cleanPhotos().catch(() => {});
     G.photoSyncSoon(500);
     return { ok: true, pushed, pulled: sy.lastPulled };
@@ -585,7 +650,7 @@
       // e.g. too big or not an image: kept on this phone, told on Account. Crew: a file their visits no longer name (the server's rule)
       ph.bad[name] = r.error || ('refused ' + r.status); out.bad++; delete held[name];
     }
-    waiting(); ph.lastOk = Date.now(); ph.lastError = ''; G.save(); try { G.render(); } catch (e) { /* not on screen */ }
+    waiting(); ph.lastOk = Date.now(); ph.lastError = ''; G.save(); try { G.bgRender(); } catch (e) { /* not on screen */ }
     if (out.left && out.up) G.photoSyncSoon(3000);
     return Object.assign(out, { ok: true });
   }

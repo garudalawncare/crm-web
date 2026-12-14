@@ -15,7 +15,41 @@
   // Build 8: screens a role does not use (the server refuses what they would change anyway). name → permission (G.can).
   G.LOCK = { settings: 'settings', docset: 'settings', fields: 'settings', leadset: 'settings', templates: 'settings', mapscheck: 'team', import: 'import', past: 'import', deleted: 'deleted' };
   const shutFor = (name, crewShut) => crewShut || (G.LOCK[name] && !G.can(G.LOCK[name]));
-  G.render = function (keepScroll = true) {
+  // Background redraws (Sunday pack, group 1, 14 Dec). A sync run, a photo round or a removal used to redraw the whole
+  // screen every time it ended, changed or not: on the web that is every ~10 s. A press that went down on the old page
+  // came up on the new one (the dead first tap), and an open section shut. Now a background redraw (G.bgRender) waits
+  // while a finger or the mouse is down, a row is being dragged or a sheet is open, and when it runs it leaves the page
+  // alone if nothing on it changed. Open sections stay open (and closed ones closed) across any redraw of the same
+  // screen: only the person's own tap opens or closes one.
+  let bgWant = false, pressDown = false, lastHtml = null, lastHead = null;
+  G.bgBusy = [];   // more reasons to wait (the web adds: typing, or a field holding a change not saved)
+  // Typing in a field on the screen (not a tick box or a button), or a field there holding a change not saved yet: on the
+  // phone too (the web had this already, item 40), so a sync never wipes what is being typed (owner's go, 15 Dec).
+  const textField = el => !!el && ((/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && !/^(checkbox|radio|button|submit|file|range|color)$/.test(el.type)) || el.isContentEditable);
+  const onScreen = el => !!el && ['view', 'headSlot'].some(id => { const r = document.getElementById(id); return r && r.contains(el); });
+  const viewTyping = () => { const t = document.activeElement; return onScreen(t) && textField(t); };
+  const viewEdited = () => ['view', 'headSlot'].some(id => { const r = document.getElementById(id); return r && [...r.querySelectorAll('input, textarea, select')].some(el =>
+    el.tagName === 'SELECT' ? (el.multiple ? [...el.options].some(o => o.selected !== o.defaultSelected) : el.selectedIndex !== Math.max(0, [...el.options].findIndex(o => o.defaultSelected)))   // (as the web's, item 40: a list with no option marked is on its first)
+      : el.type === 'checkbox' || el.type === 'radio' ? false : el.type === 'file' || el.hasAttribute('data-search') ? false : el.value !== el.defaultValue); });
+  const bgHeld = () => pressDown || !!document.querySelector('.drag-active, .swiping') || !$('#sheetWrap').hidden || viewTyping() || viewEdited() || G.bgBusy.some(f => f());
+  G.bgRender = function () {
+    if (bgHeld()) { bgWant = true; return; }
+    bgWant = false; G.render(true, true);
+  };
+  const bgRetry = () => { if (bgWant && !bgHeld()) G.bgRender(); };
+  G.bgWaiting = () => bgWant;   // for the tests
+  document.addEventListener('pointerdown', () => { pressDown = true; }, true);
+  ['pointerup', 'pointercancel'].forEach(t => document.addEventListener(t, () => setTimeout(() => { pressDown = false; setTimeout(bgRetry, 400); }, 0), true));
+  document.addEventListener('focusout', () => setTimeout(bgRetry, 50));
+  setInterval(bgRetry, 1000);
+  // Where each scrolling panel on the screen was scrolled (a table, a sideways strip, a list in a box), by its id, else by
+  // its kind and place among those of its kind: put back after a redraw of the same screen (owner's go, 15 Dec).
+  const panels = root => { const seen = {}; return [...root.querySelectorAll('*')].filter(el => el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1)
+    .map(el => { const k = el.id ? '#' + el.id : el.tagName + '.' + [...el.classList].sort().join('.'); seen[k] = (seen[k] || 0) + 1; return [el.id ? k : k + ':' + seen[k], el]; }); };
+  const dKey = d => { if (d.dataset.key) return d.dataset.key; const s = d.querySelector('summary'); return (s ? s.textContent : '').replace(/[\d$.,:]+/g, '#').replace(/\s+/g, ' ').trim(); };
+
+  G.render = function (keepScroll = true, bg = false) {
+    bgWant = false;   // the screen is drawn fresh: nothing held back is still owed
     const parts = (location.hash.replace(/^#\/?/, '') || 'home').split('/');
     // Login-first (stage L1): with no sign-in remembered on this phone, every address shows the sign-in page (Join a team
     // stays open: an invite signs in too). The web version has its own gate (web/web.js). An expired sign-in is still
@@ -34,18 +68,26 @@
     // Pre-replay build: the four tab screens carry no title (the green bar keeps search; Schedule puts its Day / Week / Month
     // switch there); inner pages keep theirs.
     G.setTitle(TOP.includes(name) ? '' : (v.title || 'Garuda CRM'));
-    $('#headSlot').innerHTML = !shutFor(name, crewShut) && v.head ? v.head(route.id) : '';
+    const headHtml = !shutFor(name, crewShut) && v.head ? v.head(route.id) : '';
     const root = $('#view');
     const shut = crewShut || (G.LOCK[name] && !G.can(G.LOCK[name]));
     // the locked space (security package): a whole screen in it shows its lock until it is open
     const spaced = !shut && G.SPACE && G.SPACE[name] && !G.spaceOpen();
-    root.innerHTML = shut ? G.empty(crewShut ? 'Not open to crew. Your visits are on My visits.' : `Not open to your role (${h(G.ROLE_NAME[G.role()] || G.role())}). Ask the owner if you need it.`) : spaced ? G.spaceCard(G.SPACE[name]) : v.render(route.id);
+    const html = shut ? G.empty(crewShut ? 'Not open to crew. Your visits are on My visits.' : `Not open to your role (${h(G.ROLE_NAME[G.role()] || G.role())}). Ask the owner if you need it.`) : spaced ? G.spaceCard(G.SPACE[name]) : v.render(route.id);
+    // a background redraw that would draw the same page again leaves it alone (only the tab counter is brought up to date)
+    const unchanged = bg && same && html === lastHtml && headHtml === lastHead;
+    lastHtml = html; lastHead = headHtml;
+    if (unchanged) { badge(crew); connMark(); return; }
+    // open and shut sections of this same screen, by their heading (numbers in it aside: "2 past visits" is "3" later)
+    const det = same ? [...root.querySelectorAll('details')].map(d => [dKey(d), d.open]) : [];
+    const scr = same ? panels(root).filter(([, el]) => el.scrollTop || el.scrollLeft).map(([k, el]) => [k, el.scrollTop, el.scrollLeft]) : [];
+    $('#headSlot').innerHTML = headHtml;
+    root.innerHTML = html;
+    if (det.length) { const m = new Map(det); root.querySelectorAll('details').forEach(d => { const k = dKey(d); if (m.has(k) && (bg || m.get(k))) d.open = m.get(k); }); }
+    if (scr.length) { const m = new Map(scr.map(([k, t, l]) => [k, [t, l]])); panels(root).forEach(([k, el]) => { const v = m.get(k); if (v) { el.scrollTop = v[0]; el.scrollLeft = v[1]; } }); }
     if (v.after && !shut && !spaced) v.after(root, route.id);
     document.querySelectorAll('.tabbar a').forEach(a => a.classList.toggle('on', a.dataset.tab === v.tab));
-    // Counter on the Invoices tab: customers with completed work not invoiced yet.
-    const n = crew ? 0 : G.unbilled().length, tb = document.querySelector('.tabbar a[data-tab=invoices]');
-    let bd = tb.querySelector('.tab-badge'); if (!bd) { bd = document.createElement('i'); bd.className = 'tab-badge'; tb.appendChild(bd); }
-    bd.textContent = n; bd.hidden = !n;
+    badge(crew); connMark();
     $('#backBtn').hidden = TOP.includes(name);
     if (G.selBar) G.selBar();
     G.fillPhotos(root);
@@ -54,6 +96,39 @@
     if (G._focusSearch) { const s = root.querySelector(`[data-search="${G._focusSearch.key}"]`); if (s) { s.focus(); s.setSelectionRange(G._focusSearch.pos, G._focusSearch.pos); } G._focusSearch = null; }
     window.scrollTo(0, same && keepScroll ? y : 0);
   };
+
+  // The phone's connection mark (audit, 15 Dec; the web has its own, web/web.js): nothing while all is well — no signal in the
+  // field is normal; a red dot only when the sign-in has run out, the server refused a change in the last day, or nothing has
+  // synced for over an hour while changes wait. A tap says why.
+  G.phoneConnWhy = () => {
+    if (G.WEB) return '';
+    const P = G.phone(), sy = P.sync, a = P.auth; if (!sy || !sy.on) return '';
+    const w = G.syncWaiting ? G.syncWaiting() : 0, now = Date.now(), ch = n => `${n} change${n > 1 ? 's' : ''}`;
+    const waits = w ? ` ${ch(w)} waiting to be sent: they go up by themselves once it is fixed.` : ' Nothing is waiting to be sent.';
+    if (a && a.expired) return 'The sign-in on this phone has run out: sign in again (More → Account & sync) to keep syncing.' + waits;
+    const ref = Object.values(sy.refused || {}).filter(x => now - (+x.at || 0) < 864e5);
+    if (ref.length) return `The server refused ${ch(ref.length)} in the last day${ref[0].why ? ' (' + ref[0].why + ')' : ''}. More → Account & sync shows ${ref.length > 1 ? 'them' : 'it'}.`;
+    if (w && (!sy.lastOk || now - sy.lastOk > 3600000)) return `Nothing has synced for over an hour${sy.lastOk ? ' (last at ' + new Date(sy.lastOk).toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' }) + ')' : ''}. ${ch(w)} waiting to be sent: they go up by themselves when there is signal.`;
+    return '';
+  };
+  function connMark() {
+    if (G.WEB) return; let el = $('#phoneConn'); const sb = $('#searchBtn'); if (!sb) return;
+    if (!el) { el = document.createElement('button'); el.type = 'button'; el.id = 'phoneConn'; el.className = 'conn-dot'; el.hidden = true; el.dataset.act = 'connWhy';
+      el.setAttribute('aria-label', 'A sync problem: tap for the reason'); el.textContent = '●'; sb.before(el); }
+    const why = G.phoneConnWhy();
+    if (el.dataset.why !== why) { el.dataset.why = why; el.title = why; }
+    if (el.hidden === !!why) el.hidden = !why;
+  }
+  G.connMark = connMark;
+  G.act('connWhy', () => { const el = $('#phoneConn'); if (el && el.dataset.why) G.warn(el.dataset.why); });
+  setInterval(() => { try { connMark(); } catch (e) { /* not ready yet */ } }, 5000);
+
+  // Counter on the Invoices tab: customers with completed work not invoiced yet.
+  function badge(crew) {
+    const n = crew ? 0 : G.unbilled().length, tb = document.querySelector('.tabbar a[data-tab=invoices]'); if (!tb) return;
+    let bd = tb.querySelector('.tab-badge'); if (!bd) { bd = document.createElement('i'); bd.className = 'tab-badge'; tb.appendChild(bd); }
+    if (bd.textContent !== String(n)) bd.textContent = n; bd.hidden = !n;
+  }
 
   // Generic list controls.
   G.act('filter', d => { G.state.filter[d.key] = d.val; G.render(); });
@@ -100,7 +175,7 @@
   // ---------- global search ----------
   function search() {
     if (G.crewMode && G.crewMode()) return;
-    G.openSheet(`<h2>Search everything</h2><input class="search" id="gs" placeholder="Name, phone, address, job, invoice #…" autocomplete="off"><div id="gsr"></div><button class="btn alt block" data-act="close">Close</button>`);
+    G.openSheet(`<div class="sheet-top"><h2>Search everything</h2><input class="search" id="gs" placeholder="Name, phone, address, job, invoice #…" autocomplete="off"></div><div id="gsr"></div><button class="btn alt block" data-act="close">Close</button>`);
     const inp = $('#gs'), out = $('#gsr'); setTimeout(() => inp.focus(), 50);
     inp.oninput = () => {
       const q = inp.value.trim().toLowerCase(); if (!q) { out.innerHTML = ''; return; }

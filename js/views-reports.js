@@ -7,7 +7,9 @@
   const V = G.views = G.views || {};
 
   // ---------- date ranges ----------
-  const PRESETS = [['this_month', 'This month'], ['last_month', 'Last month'], ['this_quarter', 'This quarter'], ['this_year', 'This year'], ['last_year', 'Last year'], ['all', 'All time'], ['custom', 'Custom']];
+  // The owner's order (Sunday pack, 14 Dec): Custom third; Custom starts on the most recent March 1 (a whole season so far).
+  const PRESETS = [['this_month', 'This month'], ['last_month', 'Last month'], ['custom', 'Custom'], ['this_quarter', 'This quarter'], ['this_year', 'This year'], ['last_year', 'Last year'], ['all', 'All time']];
+  G.seasonStart = t => (t.slice(5) >= '03-01' ? t.slice(0, 4) : String(+t.slice(0, 4) - 1)) + '-03-01';
   const monthStart = d => d.slice(0, 7) + '-01';
   const monthEnd = d => G.addDays(G.addMonths(monthStart(d), 1), -1);
   G.reportRange = function () {
@@ -23,7 +25,7 @@
       const ds = [].concat(G.all('invoices').map(i => i.issued), G.all('payments').map(p => p.date), G.all('expenses').map(e => e.date), G.all('visits').filter(v => v.status === 'done').map(v => v.date)).filter(Boolean).sort();
       from = ds[0] && ds[0] < t ? ds[0] : t; to = ds.length && ds[ds.length - 1] > t ? ds[ds.length - 1] : t;
     }
-    else { from = st.from || monthStart(t); to = st.to || t; }
+    else { from = st.from || G.seasonStart(t); to = st.to || t; }
     // Comparison: the same period one step back (month → previous month, year → previous year…).
     let pFrom, pTo;
     if (st.p === 'this_year' || st.p === 'last_year') { pFrom = G.addMonths(from, -12); pTo = G.addMonths(to, -12); }
@@ -40,7 +42,8 @@
       ${st.p === 'custom' ? `<div class="grid2">${G.fld('From', 'rFrom', R.from, 'date', 'data-act-change="repFrom"')}${G.fld('To', 'rTo', R.to, 'date', 'data-act-change="repTo"')}</div>` : ''}
       <p class="small muted pad-l">${h(R.label)}${R.all || !compare ? '' : ' · compared with ' + h(R.pLabel)}</p>`;
   };
-  G.act('repRange', d => { const st = G.state.filter.rep || {}; const R = G.reportRange(); G.state.filter.rep = { p: d.val, from: st.from || R.from, to: st.to || R.to }; G.render(); });
+  // Custom keeps the dates the person picked for it; until they pick, the most recent March 1 to today.
+  G.act('repRange', d => { const st = G.state.filter.rep || {}; G.state.filter.rep = { p: d.val, from: st.from || '', to: st.to || '' }; G.render(); });
   G.actChange.repFrom = el => { G.state.filter.rep.from = el.value; G.render(); };
   G.actChange.repTo = el => { G.state.filter.rep.to = el.value; G.render(); };
 

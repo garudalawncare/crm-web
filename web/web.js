@@ -109,24 +109,25 @@
   // Item 40 (7 Dec): leaving a field by pressing a button used to run the held redraw between the press and the click,
   // so the page changed under the finger and the first tap was lost. While a press is down the redraw waits for the click.
   let pressing = false, afterPress = false;
-  const release = () => { if (pressing) { afterPress = true; return; } setTimeout(() => { if (heldBack && !busy()) G.render(); }, 0); };
+  const release = () => { if (pressing) { afterPress = true; return; } setTimeout(() => { if (heldBack && !busy()) G.render(true, true); }, 0); };
   document.addEventListener('pointerdown', () => { pressing = true; }, true);
   const pressOver = () => { if (!pressing) return; pressing = false; if (afterPress) { afterPress = false; setTimeout(release, 0); } };
   ['pointerup', 'pointercancel'].forEach(t => document.addEventListener(t, () => setTimeout(pressOver, 0), true));
   document.addEventListener('focusout', release); document.addEventListener('input', release);
   let userTick = false;   // a redraw in the same moment as the person's own click, choice or key is theirs: never held back
   ['click', 'change', 'input', 'submit', 'keydown'].forEach(t => document.addEventListener(t, () => { userTick = true; setTimeout(() => { userTick = false; }, 0); }, true));
-  G.webHeldBack = () => heldBack;   // for the tests
+  G.webHeldBack = () => heldBack || !!(G.bgWaiting && G.bgWaiting());   // for the tests (a background redraw may be held in app.js too)
+  if (G.bgBusy) G.bgBusy.push(busy);   // a background redraw also waits while someone types or holds a change not saved
   // The router: everything goes through the gate; the address asked for is kept and opened once in.
   const render0 = G.render;
-  G.render = function (keepScroll) {
+  G.render = function (keepScroll, bg) {
     if (polling && !userTick && busy()) { heldBack = true; return; }
     heldBack = false;
     const st = G.webState(), gate = /^#\/?websignin/.test(location.hash);
     document.documentElement.classList.toggle('web-out', st !== 'ready');
     if (st !== 'ready' && !gate) { wanted = location.hash || '#/'; history.replaceState(null, '', '#/websignin'); }
     else if (st === 'ready' && gate) history.replaceState(null, '', wanted || '#/');
-    render0.call(this, keepScroll);
+    render0.call(this, keepScroll, bg);
     frame();
   };
 
@@ -144,7 +145,7 @@
     ['#/customers', '👥', 'Customers', ['customers', 'customer', 'duplicates']],
     ['#/jobs', '🔧', 'Jobs', ['jobs', 'job']],
     ['#/quotes', '📄', 'Quotes', ['quotes', 'quote']],
-    ['#/invoices', '🧾', 'Invoices', ['invoices', 'invoice', 'billing', 'owing']],
+    ['#/invoices', '🧾', 'Invoices', ['invoices', 'invoice', 'billing', 'owing', 'batch']],
     ['#/payments', '💵', 'Payments', ['payments']],
     ['#/expenses', '💸', 'Expenses', ['expenses']],
     ['#/reports', '📊', 'Reports', ['reports']],
@@ -160,19 +161,28 @@
     const st = G.webState(), a = P().auth || {}, m = a.access ? member(a) : null, n = routeName();
     const nav = shown(), on = nav.find(x => x[3].includes(n)) || nav[nav.length - 1];
     document.body.dataset.route = n;   // the stylesheet sizes some screens by what they are (forms narrower, reports wider)
-    side.querySelector('.ws-links').innerHTML = nav.map(x => `<a class="ws-link ${x === on ? 'on' : ''}" href="${x[0]}"><span aria-hidden="true">${x[1]}</span>${h(x[2])}</a>`).join('');
-    side.querySelector('.ws-biz').textContent = (P().sync && P().sync.businessName) || '';
-    side.querySelector('.ws-who').innerHTML = st === 'ready' ? `<b>${h(a.email || '')}</b><small>${h((G.ROLE_NAME && m && G.ROLE_NAME[m.role]) || (m && m.role) || '')}</small>` : '';
+    // Written only when it differs (Sunday pack, group 1): rewriting the links on every redraw replaced the link under a
+    // press, so a sidebar tap just after a save could be lost.
+    const put = (el, prop, v) => { if (el && el[prop] !== v) el[prop] = v; };
+    put(side.querySelector('.ws-links'), 'innerHTML', nav.map(x => `<a class="ws-link ${x === on ? 'on' : ''}" href="${x[0]}"><span aria-hidden="true">${x[1]}</span>${h(x[2])}</a>`).join(''));
+    put(side.querySelector('.ws-biz'), 'textContent', (P().sync && P().sync.businessName) || '');
+    put(side.querySelector('.ws-who'), 'innerHTML', st === 'ready' ? `<b>${h(a.email || '')}</b><small>${h((G.ROLE_NAME && m && G.ROLE_NAME[m.role]) || (m && m.role) || '')}</small>` : '');
     live();
   }
+  // The connection mark (Sunday pack, 14 Dec): nothing while the books are live; a red dot only when the server cannot be
+  // reached, and a tap says why and what waits.
   function live() {
     const el = $('#webLive'); if (!el) return;
-    const sy = P().sync; if (!sy || !sy.on || G.webState() !== 'ready') { el.textContent = ''; return; }
-    const w = G.syncWaiting(), bad = sy.lastError && (!sy.lastOk || sy.lastErrorAt > sy.lastOk);
-    const ago = sy.lastOk ? Math.max(0, Math.round((Date.now() - sy.lastOk) / 1000)) : null;
-    el.textContent = bad ? `No connection${w ? ` · ${w} change${w > 1 ? 's' : ''} wait` : ''}` : ago == null ? 'Connecting…' : `Live · ${ago < 60 ? ago + ' s' : Math.round(ago / 60) + ' min'} ago${w ? ` · ${w} to send` : ''}`;
-    el.classList.toggle('bad', !!bad);
+    const sy = P().sync, on = !!(sy && sy.on && G.webState() === 'ready');
+    const w = on ? G.syncWaiting() : 0, bad = on && !!sy.lastError && (!sy.lastOk || sy.lastErrorAt > sy.lastOk);
+    const since = bad && sy.lastOk ? ' since ' + new Date(sy.lastOk).toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' }) : '';
+    const why = bad ? `No connection to the server${since}${sy.lastError ? ' (' + sy.lastError + ')' : ''}.${w ? ` ${w} change${w > 1 ? 's' : ''} waiting to be sent: they go up by themselves when the connection is back.` : ' Nothing is waiting to be sent.'}` : '';
+    if (el.dataset.why !== why) { el.dataset.why = why; el.title = why; }
+    if (el.hidden === bad) el.hidden = !bad;
+    el.classList.toggle('bad', bad);
   }
+  G.act('webLiveWhy', () => { const el = $('#webLive'); if (el && el.dataset.why) G.warn(el.dataset.why); });
+
   document.addEventListener('DOMContentLoaded', () => {
     if (G.webStop) return;
     const side = document.createElement('aside'); side.id = 'webSide'; side.className = 'websidebar'; side.setAttribute('aria-label', 'Main');
@@ -181,7 +191,8 @@
       <nav class="ws-links"></nav><div class="ws-grow"></div>
       <div class="ws-account"><div class="ws-who"></div><button type="button" class="btn alt sm block" data-act="webSignOut">Sign out</button></div>`;
     document.body.prepend(side);
-    const lv = document.createElement('span'); lv.id = 'webLive'; lv.className = 'web-live'; lv.setAttribute('aria-live', 'polite');
+    const lv = document.createElement('button'); lv.type = 'button'; lv.id = 'webLive'; lv.className = 'web-live'; lv.hidden = true; lv.dataset.act = 'webLiveWhy';
+    lv.setAttribute('aria-label', 'No connection: tap for the reason'); lv.textContent = '●';
     $('#searchBtn').before(lv);
     setInterval(live, 1000);
     poll(); versionLoop();

@@ -71,7 +71,7 @@
       // opt.cust: a row on the customer's own page — the date and the service, no name, no address (owner, 7 Dec).
       const head = opt.job || opt.cust ? [fmtDate(v.date), fmtTime(v.time)].filter(Boolean).join(' · ') : opt.title ? (j.title || c.name) : c.name;
       const changed = (v.items || (v.extras || []).length) ? ` <span class="small gold-t">${money(G.visitValue(v))}</span>` : '';
-      const num = (opt.from || 0) + n + 1;
+      const num = opt.nums ? opt.nums.get(v.id) || '' : (opt.from || 0) + n + 1;
       return `<div class="row visit-row st-${st} ${v.status === 'done' ? 'row-done' : ''} ${opt.swipe ? 'swipe-row' + (opt.swipe === 'right' ? ' swipe-right-only' : '') : ''}" data-act="openVisit" data-id="${v.id}" ${opt.drag ? `data-drag-id="${v.id}"` : ''} ${opt.swipe ? `data-swipe="1" data-nav="${h(G.mapUrl(addr, G.property(j.propertyId)))}"` : ''}>
         ${circle(v, opt.numbers && v.status !== 'skipped' ? num : '')}
         <div class="main"><b>${j.priority === 'high' ? '<span class="red-t">⚑</span> ' : ''}${h(head)}</b>${changed}${sub ? `<small>${h(sub)}</small>` : ''}</div>
@@ -83,7 +83,17 @@
     }).join('')}</div>`;
   };
   // Save a new drive order for a day.
-  G.saveOrder = ids => { ids.forEach((id, i) => { const v = G.get('visits', id); if (v) v.order = i; }); G.save(); G.render(); };
+  // A stop's number on the Route (owner's rule, Sunday pack, 14 Dec): a stop moved by hand keeps the number it had until
+  // Optimize or Reverse numbers the day again, so the person sees what they moved. Until a hand move a stop's number is its
+  // place (a stop taken off: the rest move up); the first hand move keeps each stop's number on the visit for its day
+  // (stopNo, stopDay); a stop added after that shows none; Optimize and Reverse let go of them (places again).
+  const hasNo = v => !!v.stopNo && v.stopDay === v.date;
+  G.stopNos = route => { const m = new Map(), kept = route.some(hasNo); route.forEach((v, i) => m.set(v.id, kept ? (hasNo(v) ? v.stopNo : '') : i + 1)); return m; };
+  const numberDay = list => list.forEach(v => { delete v.stopNo; delete v.stopDay; });
+  G.saveOrder = ids => {
+    const vs = ids.map(id => G.get('visits', id)).filter(Boolean), day = vs.length && vs[0].date;
+    if (day && vs.every(v => v.date === day)) { const route = routeParts(G.visitsOn(day)).route; if (!route.some(hasNo)) { const m = G.stopNos(route); route.forEach(v => { v.stopNo = m.get(v.id); v.stopDay = v.date; }); } }
+    ids.forEach((id, i) => { const v = G.get('visits', id); if (v) v.order = i; }); G.save(); G.render(); };
   G.wireDrag = root => root.querySelectorAll('.drag-list').forEach(l => G.enableDrag(l, G.saveOrder));
   G.jobRows = (list, opt = {}) => `<div class="list">${list.map(j => {
     const vs = G.jobVisits(j.id), done = vs.filter(v => v.status === 'done').length;
@@ -988,7 +998,8 @@
     const o = bestOrder(S0, P, E0, cost, true), now = pathCost(S0, o.map(i => P[i]), E0, cost), was = pathCost(S0, P, E0, cost);
     const better = now < was - (tbl ? 1 : 0.001);   // at least a second (by road) or a metre (straight line) quicker
     const keyNow = G.optKey(day);
-    done.concat((better ? o : P.map((_, i) => i)).map(i => withPt[i]), without).forEach((v, i) => { v.order = i; v.optWith = keyNow; });
+    const newOrder = done.concat((better ? o : P.map((_, i) => i)).map(i => withPt[i]), without);
+    newOrder.forEach((v, i) => { v.order = i; v.optWith = keyNow; }); numberDay(newOrder);   // Optimize numbers the day again (each stop its place)
     const n = `${withPt.length} stop${withPt.length > 1 ? 's' : ''}`, extra = `${!start ? ' · start not known, so the best first stop was chosen' : ''}${without.length ? ` · ${without.length} without a location at the end` : ''}`;
     const tolls = G.db().settings.avoidTolls ? ' · avoiding toll roads' : '';
     // The message reports only the change; the day's figure is the Road line (one figure, replay Day 3).
@@ -1002,12 +1013,20 @@
   });
   G.act('autoRoute', () => G.actions.optimizeRoute({}));   // older button name
   // ---------- where the day starts and ends ----------
-  // settings.routeStart / routeEnd: { kind, address, lat, lng }; settings.places: { home, yard }.
+  // settings.routeStart / routeEnd: { kind, address, lat, lng }; the home address (the person's own, settings.places.home) and
+  // the yard (the business's, settings.yard: the account rule, 14 Dec; a device's own yard from before is the fallback).
   // Start: here (current location, the default) · home · yard · other. End: none (last stop, the
   // default) · start (back to where you started) · home · yard · other.
   const PLACE = { here: '📍 Current location', home: '🏠 Home', yard: '🏗 Yard', other: '📌 Other address', none: '— Last stop', start: '↩ Back to start' };
+  const placesOf = S => ({ home: (S.places || {}).home, yard: S.yard || (S.places || {}).yard });
+  // A device whose own yard differs from the business's is told once, in the Start/End sheet (audit, 15 Dec): never in silence.
+  const sameAddr = (a, b) => String((a || {}).address || '').trim().toLowerCase() === String((b || {}).address || '').trim().toLowerCase();
+  const yardNote = S => { const own = (S.places || {}).yard; if (!own || !S.yard || sameAddr(own, S.yard) || (S.places || {}).yardTold) return '';
+    S.places = Object.assign({}, S.places, { yardTold: true }); G.save();
+    return `<p class="small gold-t">This phone had its own yard, ${h(own.address || '')}. The business's yard, ${h(S.yard.address || '')}, is used.</p>`; };
+  G.sameAddr = sameAddr;
   G.routeEnds = () => {
-    const S = G.db().settings, pl = S.places || {};
+    const S = G.db().settings, pl = placesOf(S);
     const res = (e, which) => {
       e = e || { kind: which === 'start' ? 'here' : 'none' };
       if (e.kind === 'none') return null;
@@ -1056,7 +1075,7 @@
         <button class="sched-date" data-act="schedCal" aria-label="Pick a date">${h(G.dayLabel(day))}</button>
         <button class="nav-arrow" data-act="schedStep" data-val="1" aria-label="Forward ${step}">›</button></div>`;
       const missedOpen = G.state.filter.missed === 'open'; G.state.filter.missed = '';
-      const missedHtml = missed.length ? `<details class="card warn-card" ${missedOpen ? 'open' : ''}><summary><b>⚠ ${missed.length} past visit${missed.length > 1 ? 's' : ''} not completed</b></summary>${G.visitRows(missed, { date: true })}</details>` : '';
+      const missedHtml = missed.length ? `<details class="card warn-card" data-key="missed" ${missedOpen ? 'open' : ''}><summary><b>⚠ ${missed.length} past visit${missed.length > 1 ? 's' : ''} not completed</b></summary>${G.visitRows(missed, { date: true })}</details>` : '';
       if (mode === 'month') {
         const m = day.slice(0, 7), first = m + '-01', startGrid = G.addDays(first, -((G.dow(first) + 6) % 7));
         const cells = Array.from({ length: 42 }, (_, i) => G.addDays(startGrid, i));
@@ -1229,9 +1248,8 @@
         ${todo.length > 1 ? `<div class="actions route-bar"><button class="btn ${lit ? 'opt-lit' : 'alt opt-quiet'}" data-act="optimizeRoute" ${lit ? 'title="The route changed since it was last optimized"' : ''}>⚡ Optimize route</button><button class="btn alt" data-act="routeReverse">⇅ Reverse</button></div>
           <label class="checkline toll-line"><input type="checkbox" data-act-change="avoidTolls" ${G.db().settings.avoidTolls ? 'checked' : ''}> Avoid toll roads</label>` : ''}
         ${opt ? `<p class="opt-msg small">${h(opt)}</p>` : ''}
-        ${endRow('start')}
-        ${G.visitRows(route, { empty: vs.length ? 'Every stop is off the route — add them back below.' : 'Nothing scheduled this day.', drag: route.length > 1, handle: false, numbers: true, swipe: true })}
-        ${endRow('end')}
+        ${endsRow()}
+        ${G.visitRows(route, { empty: vs.length ? 'Every stop is off the route — add them back below.' : 'Nothing scheduled this day.', drag: route.length > 1, handle: false, numbers: true, nums: G.stopNos(route), swipe: true })}
         ${route.length ? `<p class="small muted center">Swipe right to navigate · swipe left to remove${route.length > 1 ? ' · hold to move' : ''}.</p>` : ''}
         ${loose.length ? `<div class="section-h"><h2>Not in the route · ${loose.length}</h2><a href="#" data-act="routeAddAll">Add all</a></div>
           <p class="small muted pad-l">Still in your schedule — ＋ Add puts a stop back at the end of the route.</p>
@@ -1252,12 +1270,13 @@
       .catch(e => { el.classList.add('map-off'); el.innerHTML = `<div class="map-why">Map not available: ${h(G.mapsWhy(e))}. Your stops are listed below.</div>`; });
   }
   // The day's stops for the map, in drive order, with S and E when they have a place.
+  G._mapStopsFor = day => mapStops(day);   // for the tests
   function mapStops(day) {
-    const inRoute = routeParts(G.visitsOn(day)).route;
+    const inRoute = routeParts(G.visitsOn(day)).route, nums = G.stopNos(inRoute);
     const stops = inRoute.map((v, n) => {
       const p = visitPoint(v); if (!p) return null;
       const j = G.get('jobs', v.jobId) || {}, addr = G.addressOf(j.propertyId, j.customerId);
-      return { id: v.id, n: n + 1, lat: p.lat, lng: p.lng, name: G.customer(j.customerId).name, done: v.status !== 'scheduled', driven: v.status === 'done',
+      return { id: v.id, n: nums.get(v.id) || null, lat: p.lat, lng: p.lng, name: G.customer(j.customerId).name, done: v.status !== 'scheduled', driven: v.status === 'done',
         card: { title: G.customer(j.customerId).name, sub: [addr, j.title].filter(Boolean).join(' · '), open: '#/visit/' + v.id, nav: G.mapUrl(addr, G.property(j.propertyId)) } };
     }).filter(Boolean);
     const E = G.routeEnds(), sp = endPoint(E.start), ep = endPoint(E.end);
@@ -1317,26 +1336,31 @@
   };
   G.MAP_ICON = ICON;
   let routeMap = null;
-  const endRow = which => { const e = G.routeEnds()[which];
-    return `<div class="row route-end" data-act="routeEnds" data-which="${which}"><div class="avatar sm">${which === 'start' ? 'S' : 'E'}</div><div class="main"><b>${which === 'start' ? 'Start' : 'End'}</b><small>${h(e ? e.label : PLACE.none)}</small></div><span class="small gold-t">Change</span></div>`; };
+  // Start and End in one compact row (Sunday pack, 14 Dec): "Start 🏠 Home → End 🏗 Yard", tap either to change it.
+  const endsRow = () => { const E = G.routeEnds(), part = (which, e) => { const t = e ? e.label : PLACE.none;
+      return `<button type="button" class="route-end" data-act="routeEnds" data-which="${which}" title="${h(t)}"><b>${which === 'start' ? 'Start' : 'End'}</b> ${h(t)}</button>`; };
+    return `<div class="route-ends">${part('start', E.start)}<span class="muted" aria-hidden="true">→</span>${part('end', E.end)}</div>`; };
   G.act('routeEnds', d => {
-    const S = G.db().settings, pl = S.places || {}, which = d.which, cur = (which === 'start' ? S.routeStart : S.routeEnd) || { kind: which === 'start' ? 'here' : 'none' };
+    const S = G.db().settings, pl = placesOf(S), which = d.which, yardOk = G.can('settings'), cur = (which === 'start' ? S.routeStart : S.routeEnd) || { kind: which === 'start' ? 'here' : 'none' };
     const kinds = which === 'start' ? ['here', 'home', 'yard', 'other'] : ['none', 'start', 'home', 'yard', 'other'];
     G.openSheet(`<h2>${which === 'start' ? 'Where the day starts' : 'Where the day ends'}</h2><form>
       ${kinds.map(k => `<label class="checkline"><input type="radio" name="kind" value="${k}" ${cur.kind === k ? 'checked' : ''}> ${PLACE[k]}</label>`).join('')}
       ${G.fld('Home address', 'home', (pl.home || {}).address || '', 'text', 'data-addr placeholder="Your home address"')}
-      ${G.fld('Yard address', 'yard', (pl.yard || {}).address || '', 'text', 'data-addr placeholder="Where the equipment is kept"')}
+      ${yardOk ? G.fld('Yard address', 'yard', (pl.yard || {}).address || '', 'text', 'data-addr placeholder="Where the equipment is kept"')
+        : `<p class="small"><b>Yard:</b> ${h((pl.yard || {}).address || 'not set yet')} <span class="muted">(${S.yard ? "the business's, set by the owner" : "this phone's own, until the owner sets the business's"})</span></p>`}
+      ${yardNote(S)}
       ${G.fld('Other address', 'other', cur.kind === 'other' ? cur.address || '' : '', 'text', 'data-addr placeholder="Dump, supplier, …"')}
       <p class="small muted">Used for the Google Maps route, the order by GPS, and S / E on the map. Home and Yard are remembered for both start and end.</p>
       ${G.formEnd('Save')}</form>`, fd => {
       const f = document.querySelector('#sheet form'), loc = (name, old) => { const el = f[name], a = el.value.trim(); if (!a) return null;
         if (el.dataset.lat) return { address: a, lat: +(+el.dataset.lat).toFixed(6), lng: +(+el.dataset.lng).toFixed(6) };
         return old && old.address === a ? old : { address: a }; };
-      S.places = { home: loc('home', pl.home), yard: loc('yard', pl.yard) };
+      S.places = Object.assign({}, S.places, { home: loc('home', pl.home) });   // the home address is the person's own (this device's own yard, if any, kept)
+      if (yardOk) { const y = loc('yard', pl.yard); if (y) S.yard = y; else delete S.yard; }
       const k = fd.get('kind') || cur.kind, e = { kind: k };
       if (k === 'other') Object.assign(e, loc('other', cur.kind === 'other' ? cur : null) || {});
       if (which === 'start') S.routeStart = e; else S.routeEnd = e;
-      [S.places.home, S.places.yard, k === 'other' ? e : null].forEach(o => { if (o && o.address && !o.lat) G.placeLater(o); });   // typed: looked up in the background
+      [S.places.home, yardOk ? S.yard : null, k === 'other' ? e : null].forEach(o => { if (o && o.address && !o.lat) G.placeLater(o); });   // typed: looked up in the background
       G.save(); G.render();
     });
     document.querySelectorAll('#sheet [data-addr]').forEach(el => G.wireAddress(el));
@@ -1358,7 +1382,7 @@
     const v = G.get('visits', d.id); if (!v) return;
     const { route } = routeParts(G.visitsOn(v.date));
     route.forEach((x, i) => { x.order = i; });   // keep the order of the stops that stay
-    v.offRoute = v.date; v.order = null; G.save(); G.render();
+    v.offRoute = v.date; v.order = null; delete v.stopNo; delete v.stopDay; G.save(); G.render();   // taken off: its number goes with it
   });
   // The map is shown only when asked for (most days are familiar streets); the choice is remembered.
   G.act('mapToggle', () => { const S = G.db().settings; S.routeMapOpen = !S.routeMapOpen; G.save(); G.render(); });
@@ -1367,6 +1391,6 @@
   G.act('routeReverse', () => {
     const vs = routeParts(G.visitsOn(G.state.day || G.today())).route;
     if (vs.length < 2) return;
-    G.undoable('Route reversed', () => { const ids = vs.map(v => v.id).reverse(); ids.forEach((id, i) => { const v = G.get('visits', id); if (v) v.order = i; }); });
+    G.undoable('Route reversed', () => { const ids = vs.map(v => v.id).reverse(); ids.forEach((id, i) => { const v = G.get('visits', id); if (v) v.order = i; }); numberDay(ids.map(id => G.get('visits', id)).filter(Boolean)); });
   });
 })(window.G);

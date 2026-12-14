@@ -47,18 +47,18 @@ window.G = window.G || {};
   // already phone-only (5.0.23); this adds display, maps, notifications, backup schedule, timer, Route
   // start/end and places, and who uses this phone.
   const PHONE_KEYS = ['backupPass', 'pinHash', 'pinLen', 'pinFails', 'pinLockUntil',
-    'fsScale', 'show', 'monthViewStyle', 'mapTiles', 'mapBig', 'routeMapOpen', 'addrLookup', 'arrivalNudge', 'arrivalOk',
+    'fsScale', 'show', 'monthViewStyle', 'routeMapOpen', 'addrLookup', 'arrivalNudge', 'arrivalOk',
     'notifyMorning', 'notifyTime', 'notifyOverdue', 'notifyQuotes', 'notifyReminders', 'autoBackup', 'lastAutoBackup', 'lastBackupWhere',
     'timer', 'me', 'routeStart', 'routeEnd', 'places',
     'server', 'auth', 'sync',
     'team', 'seenTeamDeletes', 'bizLat', 'bizLng', 'bizAt',
-    'avoidTolls', 'road'];   // pre-replay build: the Route's "Avoid toll roads" switch, and each day's road table from Google (kept on this phone only)   // build 8: the team's names from the server, the owner's last look at the team's deletes, the business's map position (each phone looks it up); server + auth: this phone's server address, publishable key and sign-in (step 2 build 2); sync: its sync state (on, pull cursor, what changed here, last synced)
+    'avoidTolls', 'road', 'person'];   // pre-replay build: the Route's "Avoid toll roads" switch, and each day's road table from Google (kept on this phone only)   // build 8: the team's names from the server, the owner's last look at the team's deletes, the business's map position (each phone looks it up); server + auth: this phone's server address, publishable key and sign-in (step 2 build 2); sync: its sync state (on, pull cursor, what changed here, last synced)
   G.PHONE_KEYS = PHONE_KEYS;
   // The marks the one-time upgrades leave in the business settings (each upgrade runs while its mark is missing). A copy of
   // the settings from the server never removes one (applyRemote). A new one-time upgrade adds its mark here.
   const UPGRADE_MARKS = ['inactiveSwept', 'phonesFixed', 'creditAskSince', 'hstOff20', 'tax7Dec', 'tomb24', 'jobDisc22', 'money24', 'depLink24', 'overpaid22'];
   G.UPGRADE_MARKS = UPGRADE_MARKS;
-  const blankPhone = () => ({ pinHash: '', fsScale: 1, show: {}, mapTiles: true, addrLookup: true, notifyMorning: true, notifyTime: '07:00', notifyOverdue: true,
+  const blankPhone = () => ({ pinHash: '', fsScale: 1, show: {}, addrLookup: true, notifyMorning: true, notifyTime: '07:00', notifyOverdue: true,
     notifyQuotes: true, notifyReminders: true, autoBackup: true, lastAutoBackup: '', lastBackupWhere: '' });
   let dev = blankPhone();
   G.phone = () => dev;
@@ -115,6 +115,7 @@ window.G = window.G || {};
   // Never allow a blank tax name or rate (a blank one made totals show "$0.00" with no label).
   // What each screen shows. Everything is on unless the owner turns it off in Settings → Display.
   G.SHOW = {
+    todayActivity: ['Activity · live', 1], todayLeads: ['Leads', 1],   // Sunday pack: every Today card has its tick (Activity is on the web only)
     todayStrip: ['Week strip', 1], todayNums: ["Today's numbers", 1], todayNext: ['Next up card', 1], todayTodo: ['Needs attention', 1],
     todayJobs: ["Today's jobs", 1], todayBilling: ['To invoice', 1], todayOwing: ['Who owes me', 1], todayTomorrow: ['Tomorrow', 1], todayMonth: ['This month', 1],
     rowAddress: ['Address', 1], rowJob: ['Job title', 1], rowTime: ['Time', 1], rowTags: ['Status tags', 1],
@@ -128,6 +129,7 @@ window.G = window.G || {};
     .slice(0, 2).join(', ');
 
   G.fixSettings = S => {
+    delete S.mapTiles; delete S.mapBig;   // the old map's leftovers, unused (dropped with the account rule, 14 Dec)
     if (S.taxRate === '' || S.taxRate == null || isNaN(+S.taxRate)) S.taxRate = 0;
     if (!Array.isArray(S.customFields)) S.customFields = [];
     if (S.labourRate == null) S.labourRate = 0;
@@ -266,6 +268,7 @@ window.G = window.G || {};
     let d = await tx('kv', 'readonly', s => s.get('db'));
     const savedPhone = await tx('kv', 'readonly', s => s.get('device'));
     dev = Object.assign(blankPhone(), savedPhone || {});
+    delete dev.mapTiles; delete dev.mapBig;   // leftovers of the old map, unused (dropped with the account rule, 14 Dec)
     if (!d) {
       let v1 = null;
       try { v1 = JSON.parse(localStorage.getItem('garudaCRM.v1')); } catch (e) { /* none */ }
@@ -492,7 +495,8 @@ window.G = window.G || {};
     const sl = settingsLook(); if (stamp && sl !== seenSettings) { db.settings.updatedAt = now; db.settings.updatedBy = who; G.dirtyMark('settings', 'business'); } seenSettings = sl;
   }
   G.markSeen = markSeen;
-  function flush() { clearTimeout(saveTimer); saveTimer = null; markSeen(true); return tx('kv', 'readwrite', s => { s.put(dev, 'device'); return s.put(db, 'db'); }); }
+  G.onFlush = [];   // runs as each save is written, with the records' stamps (the person's own settings are stamped there: sync.js)
+  function flush() { clearTimeout(saveTimer); saveTimer = null; markSeen(true); G.onFlush.forEach(f => { try { f(); } catch (e) { /* ignore */ } }); return tx('kv', 'readwrite', s => { s.put(dev, 'device'); return s.put(db, 'db'); }); }
   G.onSave = [];
   G.save = function () {
     rebuildIndex();
@@ -1056,15 +1060,38 @@ window.G = window.G || {};
   G.jobReadyToInvoice = j => j.status !== 'cancelled' && (((j.billing === 'per_visit' || j.billing === 'monthly') && G.billableVisits(j).length > 0) ||
     (j.billing === 'fixed' && ((!G.jobInvoices(j.id).some(i => i.status !== 'void') && (j.status === 'completed' || G.jobVisits(j.id).some(v => v.status === 'done')))
       || G.jobVisits(j.id).some(v => v.status === 'done' && !v.invoiceId && (v.extras || []).length))));
-  G.unbilled = function () {
+  // range (optional, the bulk page's "More", Sunday pack 14 Dec): only work done from … to … (a visit's date; a fixed-price
+  // job by the date of its last finished visit). Each row also says which voided invoices its work was on before (voided):
+  // that work is billable again, and the bulk page leaves such a customer unticked until the person ticks them.
+  // A row per customer. Work that was on an invoice since voided is billable again, and is told apart visit by visit (audit,
+  // 15 Dec): newData is the customer's other work, voidData that work only, part(withNew, withVoided) either or both.
+  G.unbilled = function (range) {
     const by = {};
     db.jobs.filter(G.jobReadyToInvoice).forEach(j => { (by[j.customerId] = by[j.customerId] || []).push(j); });
     return Object.entries(by).map(([cid, jobs]) => {
-      const data = G.buildInvoiceFromJobs(cid, jobs);
+      const data = G.buildInvoiceFromJobs(cid, jobs, range);
       const dates = data.visitIds.map(id => (G.get('visits', id) || {}).date).filter(Boolean).sort();
-      return { cid, jobs, data, total: G.calcDoc(data).total, since: dates[0] || jobs[0].created };
+      const vd = voidedWork(data), some = vd.nums.length > 0;
+      const others = { visits: new Set(data.visitIds.filter(id => !vd.visits.has(id))), jobs: new Set(data.jobIds.filter(id => !vd.jobs.has(id) && (G.get('jobs', id) || {}).billing === 'fixed')) };
+      const part = (withNew, withVoided) => withNew && withVoided ? data : !withNew && !withVoided ? null
+        : G.buildInvoiceFromJobs(cid, jobs, range, withNew ? vd : others);
+      const newData = some ? part(true, false) : data, voidData = some ? part(false, true) : null;
+      const tot = d => d && d.items.length ? G.calcDoc(d).total : 0;
+      return { cid, jobs, data, total: tot(data), since: dates[0] || jobs[0].created, voided: vd.nums, voidedCount: vd.visits.size + vd.jobs.size,
+        newData, newTotal: tot(newData), voidData, voidTotal: tot(voidData), part };
     }).filter(r => r.data.items.length).sort((a, b) => a.since.localeCompare(b.since));
   };
+  // The visits (and fixed-price jobs) of this work that a voided invoice held, and that invoice's numbers.
+  function voidedWork(data) {
+    const vs = new Set(data.visitIds), js = new Set(data.jobIds.filter(id => (G.get('jobs', id) || {}).billing === 'fixed'));
+    const held = i => [...(i.visitsAtVoid || []), ...(lineVisits(i.items) || [])];
+    const out = { visits: new Set(), jobs: new Set(), nums: [] };
+    db.invoices.filter(i => i.status === 'void').forEach(i => { let hit = false;
+      held(i).forEach(id => { if (vs.has(id)) { out.visits.add(id); hit = true; } });
+      (i.jobIds || []).forEach(id => { if (js.has(id)) { out.jobs.add(id); hit = true; } });
+      const n = i.num ? String(i.num) : 'draft'; if (hit && !out.nums.includes(n)) out.nums.push(n); });
+    return out;
+  }
   const inRange = (d, from, to) => (!from || d >= from) && (!to || d <= to);
   G.inRange = inRange;
   G.jobExpenses = (jid, from, to) => r2(db.expenses.filter(e => e.jobId === jid && inRange(e.date, from, to)).reduce((s, e) => s + (+e.amount || 0) - (+e.tax || 0), 0));
@@ -1106,14 +1133,17 @@ window.G = window.G || {};
     .sort((a, b) => (a.order == null ? 1e9 : a.order) - (b.order == null ? 1e9 : b.order) || (a.time || '99').localeCompare(b.time || '99'));
 
   // Build one invoice for a customer from everything ready to bill on the given jobs.
-  G.buildInvoiceFromJobs = function (customerId, jobs) {
+  // skip (optional): { visits, jobs } (Sets) left out — the bulk page bills a customer's new work and the work that was on a
+  // voided invoice apart.
+  G.buildInvoiceFromJobs = function (customerId, jobs, range, skip) {
+    const inR = d => !range || inRange(d || '', range.from, range.to), sv = v => !(skip && skip.visits.has(v.id));
     const items = [], visitIds = [], jobIds = [];
     let discount = 0;
     const perVisitLines = db.settings.invoiceLines !== 'combined';
     jobs.forEach(j => {
       const where = (G.property(j.propertyId) || {}).address;
       if (j.billing === 'per_visit' || j.billing === 'monthly') {
-        const vs = G.billableVisits(j); if (!vs.length) return;
+        const vs = G.billableVisits(j).filter(v => inR(v.date) && sv(v)); if (!vs.length) return;
         const line = (it, v, desc) => ({ desc: desc || it.desc, qty: +it.qty || 1, price: it.price === '' ? '' : +it.price || 0, taxable: it.taxable !== false, date: v ? v.date : undefined, where, jobId: j.id, serviceId: it.serviceId || '', visitIds: v ? [v.id] : [] });
         // A visit with its own price (N1) is always its own line(s); the rest follow the job's price.
         const plain = perVisitLines ? [] : vs.filter(v => !v.items);
@@ -1129,7 +1159,9 @@ window.G = window.G || {};
         });
         jobIds.push(j.id);
       } else if (j.billing === 'fixed') {
+        if (skip && skip.jobs.has(j.id)) return;
         const done = G.jobVisits(j.id).filter(v => v.status === 'done' && !v.invoiceId);
+        if (range && !inR((done[done.length - 1] || {}).date || (j.completedAt ? String(j.completedAt).slice(0, 10) : ''))) return;
         // The fixed price is billed once; extras added on any visit are always billed too, also after
         // the job's own invoice was made (never silently unbilled — CRM study, D4).
         const billedBefore = G.jobInvoices(j.id).some(i => i.status !== 'void');
@@ -1209,6 +1241,7 @@ window.G = window.G || {};
     db.visits.forEach(v => { if (v.invoiceId === inv.id && !billed.has(v.id)) v.invoiceId = ''; }); };
   G.voidInvoice = function (inv) {
     inv.status = 'void';
+    inv.visitsAtVoid = db.visits.filter(v => v.invoiceId === inv.id).map(v => v.id);   // which work it held (bulk invoicing flags it)
     db.visits.forEach(v => { if (v.invoiceId === inv.id) v.invoiceId = ''; });
     // Money received on a voided invoice becomes customer credit (or a held deposit again): every
     // allocation on it is reversed. Used later as credit it is a new "credit" allocation.

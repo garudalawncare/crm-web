@@ -5,13 +5,15 @@
   const V = G.views = G.views || {};
 
   // ---------- shared rows ----------
+  // In the invoice list the number comes first, without "#" (owner, 13 Dec): "82 · Customer"; "Draft · Customer".
+  G.listNo = d => d && d.num ? String(d.num) : G.docNo(d);
   G.invoiceRows = (list, opt = {}) => `<div class="list">${list.map(i => {
     const s = G.invStatus(i), bal = G.balanceOf(i), tot = G.calcDoc(i).total, open = G.isOpenInv(i);
     // On the customer's own page (owner, 7 Dec): the date, the number, what it was for and when, the amount, the status.
     if (opt.cust) { const sv = G.invServices(i);
       return `<a class="row" href="#/invoice/${i.id}"><div class="main"><b>${h(G.fmtDateY(i.issued))} · ${G.docNo(i)}</b>${sv ? `<small>${h(sv)}</small>` : ''}</div>
       <div class="right"><div class="amt t-${G.invTone(i)}">${money(open ? bal : tot)}</div>${G.invBadge(i)}</div></a>`; }
-    return `<a class="row" href="#/invoice/${i.id}"><div class="main"><b>${G.docNo(i)} · ${h(G.customer(i.customerId).name)}</b>
+    return `<a class="row" href="#/invoice/${i.id}"><div class="main"><b>${h(G.listNo(i))} · ${h(G.customer(i.customerId).name)}</b>
       <small>${h(fmtDate(i.issued))}${s === 'overdue' ? ` · <span class="red-t">${G.nDays(G.daysOverdue(i))} overdue</span>` : ''}${open && G.customerCredit(i.customerId) > 0 ? ` · <span class="credit-chip">💳 ${money(G.customerCredit(i.customerId))} credit</span>` : ''}${i.sentAt && open ? ' · sent ' + h(G.fmtShort(i.sentAt)) : ''}</small></div>
       <div class="right"><div class="amt t-${G.invTone(i)}">${money(open ? bal : tot)}</div>${G.invBadge(i)}</div></a>`;
   }).join('')}</div>`;
@@ -19,10 +21,13 @@
     return `<a class="row" ${p.refund ? (inv ? `href="#/invoice/${inv.id}"` : `href="#/customer/${p.customerId}"`) : `href="#" data-act="payOpen" data-id="${p.id}"`}><div class="avatar sm">${p.refund ? '↩' : inv ? '💵' : '💳'}</div><div class="main"><b>${h(G.customer(p.customerId).name)}</b><small>${h(fmtDate(p.date))} · ${h(p.method)}${inv ? ' · inv ' + G.docNo(inv) : ' · credit'}${p.ref ? ' · ' + h(p.ref) : ''}</small></div><span class="amt">${money(p.amount)}</span></a>`; }).join('')}</div>`;
   G.expenseRows = list => `<div class="list">${list.map(e => { const j = G.get('jobs', e.jobId);
     return `<div class="row" data-act="editExpense" data-id="${e.id}"><div class="avatar sm">${e.photoId ? '🧾' : '💸'}</div><div class="main"><b>${h(e.vendor || e.category)}</b><small>${h(fmtDate(e.date))} · ${h(e.category)}${e.method ? ' · ' + h(e.method) : ''}${j ? ' · job #' + j.num + ' ' + h(G.customer(j.customerId).name) : ''}${e.photoId ? ' · 🧾 receipt' : ''}</small>${e.note ? `<small class="muted">${h(e.note)}</small>` : ''}</div><span class="amt">${money(e.amount)}</span></div>`; }).join('')}</div>`;
+  // Work that was on an invoice since voided is billable again: said on its row, left out of "Invoice all" until ticked.
+  const voidNo = r => r.voided.map(n => n === 'draft' ? 'draft' : '#' + n).join(', ');
+  const voidNote = r => r.voided && r.voided.length ? ` · <span class="red-t">${r.voidedCount} ${r.voidedCount === 1 ? 'visit was' : 'visits were'} on voided ${voidNo(r)}</span>` : '';
   G.unbilledRows = rows => `<div class="list">${rows.map(r => {
     const nv = r.data.visitIds.length, days = G.daysBetween(r.since, G.today());
     return `<div class="row"><a class="main" href="${r.total ? '#/customer/' + r.cid : '#/job/' + r.jobs[0].id}"><b>${h(G.customer(r.cid).name)}</b>
-      <small>${r.jobs.map(j => h(j.title)).join(', ')}${nv ? ` · ${nv} visit${nv > 1 ? 's' : ''}` : ''}${days > 0 ? ` · since ${h(G.fmtShort(r.since))}` : ''}</small></a>
+      <small>${r.jobs.map(j => h(j.title)).join(', ')}${nv ? ` · ${nv} visit${nv > 1 ? 's' : ''}` : ''}${days > 0 ? ` · since ${h(G.fmtShort(r.since))}` : ''}${voidNote(r)}</small></a>
       <div class="right"><div class="amt">${r.data.items.some(i => i.price === '') ? '<a class="gold-t" href="#/job/' + r.jobs[0].id + '">No price set</a>' : money(r.total)}</div><button class="btn gold sm" data-act="invoiceCustomer" data-cid="${r.cid}">Invoice</button></div></div>`;
   }).join('')}</div>`;
   // Who owes me money: open invoices by customer, oldest due first, with a one-tap reminder text.
@@ -76,7 +81,7 @@
           : '<p class="small muted" style="margin:var(--s2) 0 0">Nothing scheduled today. Tap Create in the bottom bar to add a job.</p>'}</a>`;
       return `<div class="greet">${greeting()}${S.owner ? ', ' + h(S.owner.split(' ')[0]) : ''} · <span class="muted">${h(G.fmtDateY(t))}</span></div>
         ${G.arrivalBar()}
-        ${G.leadsTodayCard ? G.leadsTodayCard() : ''}
+        ${G.leadsTodayCard && G.show('todayLeads') ? G.leadsTodayCard() : ''}
         ${G.show('todayStrip') ? strip : ''}
         ${G.show('todayNums') ? dayCard : ''}
         ${G.timerBar()}
@@ -147,23 +152,20 @@
       // Item 55 (7 Dec): a search looks through every invoice, whatever filter is on.
       if (q) list = all.filter(i => (G.docNo(i) + ' ' + G.customer(i.customerId).name).toLowerCase().includes(q));
       list.sort(G.byNumDesc);
-      const open = all.filter(G.isOpenInv);
-      const aging = [0, 0, 0, 0, 0];
-      open.forEach(i => { const d = G.daysOverdue(i), b = G.balanceOf(i); aging[d <= 0 ? 0 : d <= 30 ? 1 : d <= 60 ? 2 : d <= 90 ? 3 : 4] += b; });
-      const unbTotal = unb.reduce((s, r) => s + r.total, 0), cnt = (t, k) => k ? `${t} (${k})` : t;
+      const open = all.filter(G.isOpenInv), cnt = (t, k) => k ? `${t} (${k})` : t;
       let body;
       if (q) body = `<p class="small muted pad-l">Searching all invoices for “${h(G.state.q.inv)}”.</p>` + (list.length ? G.invoiceRows(list) : G.empty('No invoice matches.'));
       else if (f === 'toinvoice') {
         const uq = unb.filter(r => !q || G.customer(r.cid).name.toLowerCase().includes(q));
+        const go = uq.filter(r => r.newTotal || (r.newData && r.newData.items.length)), out = uq.filter(r => r.voided.length).length;
         body = uq.length ? `<p class="small muted pad-l">Completed work not billed yet. Tap <b>Invoice</b> for one customer, or bill everyone at once.</p>${G.unbilledRows(uq)}
-          <button class="btn gold block" data-act="runBatch">Invoice all ${uq.length} customer${uq.length > 1 ? 's' : ''} · ${money(uq.reduce((s, r) => s + r.total, 0))}</button>`
+          ${go.length ? `<button class="btn gold block" data-act="runBatch">Invoice all ${go.length} customer${go.length > 1 ? 's' : ''} · ${money(go.reduce((s, r) => s + r.newTotal, 0))}</button>` : ''}
+          <a class="btn alt block" href="#/batch">${out ? `Work on a voided invoice before left out (${out} customer${out > 1 ? 's' : ''}) · ` : ''}Choose who, or which dates…</a>`
           : G.empty('Nothing waiting to be invoiced ✓<br><span class="small">When you complete a visit or a job, it shows up here.</span>');
       } else body = list.length ? G.invoiceRows(list) : G.empty(f === 'unpaid' ? 'Nothing unpaid 🎉' : 'No invoices here.');
-      return `<div class="card"><div class="head-row"><div class="grow"><span class="muted small">Total unpaid</span><div class="big">${money(aging.reduce((a, b) => a + b, 0))}</div></div>
-          <div class="right"><span class="muted small">To invoice</span><div class="big gold-t">${money(unbTotal)}</div></div></div>
-          <div class="aging">${['Not due', '1–30', '31–60', '61–90', '90+'].map((l, i) => `<div class="${aging[i] ? 'tone t-' + G.agingTone(i) : ''}"><small>${l}</small><b>${G.moneyShort(aging[i])}</b></div>`).join('')}</div>
-          <div class="head-row"><a class="small" href="#/owing">💰 Who owes me ›</a><a class="small" href="#/reports/invoices">📊 Invoice report (PDF) ›</a></div></div>
-        <input class="search" data-search="inv" placeholder="Search # or customer…" value="${h(G.state.q.inv || '')}">
+      // The summary at the top is gone (owner, 12 Dec): the aging detail is in the invoice report (More), who owes is on
+      // Today; the search comes first and the invoices start near the top.
+      return `<input class="search" data-search="inv" placeholder="Search # or customer…" value="${h(G.state.q.inv || '')}">
         ${G.chips('inv', [['all', cnt('All', all.length)], ['toinvoice', `To invoice${unb.length ? ' (' + unb.length + ')' : ''}`], ['unpaid', cnt('Unpaid', open.length)], ['overdue', cnt('Overdue', open.filter(i => G.invStatus(i) === 'overdue').length)], ['paid', 'Paid'], ['draft', cnt('Draft', all.filter(i => i.status === 'draft').length)], ['void', 'Void']], f)}
         ${body}`;
     }
@@ -396,11 +398,49 @@
     if (G.$('#imDel')) G.$('#imDel').onclick = () => { G.closeSheet(); G.undoable('Draft deleted', () => { G.deleteInvoice(inv); location.hash = '#/invoices'; }, { ask: 'Delete this draft?', yes: 'Delete', trash: { kind: 'Draft invoice', label: `${inv.num ? 'Draft #' + inv.num : 'Draft'} · ${G.customer(inv.customerId).name}`, amount: G.calcDoc(inv).total } }); };
   });
   V.billing = { title: 'Invoices', tab: 'invoices', render() { G.state.filter.inv = 'toinvoice'; return V.invoices.render(); } };
-  G.act('runBatch', async () => {
-    const rows = G.unbilled();
-    if (!(await G.confirm(`Create ${rows.length} invoice${rows.length > 1 ? 's' : ''} (one per customer) for ${money(rows.reduce((s, r) => s + r.total, 0))}?`, 'Create invoices', false))) return;
-    G.undoable(`${rows.length} invoice${rows.length === 1 ? '' : 's'} created`, () => { rows.forEach(r => G.createInvoice(r.data)); G.state.filter.inv = 'unpaid'; });
-  });
+  // Invoice everyone (Sunday pack, 14 Dec): one tap bills every customer ticked by default — everyone except work that was on a
+  // voided invoice before (Day 12: that work would have been billed again). The bulk page (#/batch) ticks and unticks each
+  // customer, and under "More" takes only work done from … to ….
+  const batch = () => G.state.batch || (G.state.batch = { off: new Set(), on: new Set(), from: '', to: '' });
+  const batchRange = () => { const b = batch(); return b.from || b.to ? { from: b.from, to: b.to } : null; };
+  // Each customer's new work ticked by default; the work that was on a voided invoice unticked, each ticked apart (audit, 15 Dec).
+  const hasNew = r => !!(r.newData && r.newData.items.length), hasVoid = r => !!(r.voidData && r.voidData.items.length);
+  const batchNew = r => hasNew(r) && !batch().off.has(r.cid), batchVoid = r => hasVoid(r) && batch().on.has(r.cid);
+  const batchData = r => r.part(batchNew(r), batchVoid(r));
+  const createBatch = async datas => {
+    datas = datas.filter(d => d && d.items.length); if (!datas.length) return;
+    if (!(await G.confirm(`Create ${datas.length} invoice${datas.length > 1 ? 's' : ''} (one per customer) for ${money(datas.reduce((s, d) => s + G.calcDoc(d).total, 0))}?`, 'Create invoices', false))) return;
+    G.undoable(`${datas.length} invoice${datas.length === 1 ? '' : 's'} created`, () => { datas.forEach(d => G.createInvoice(d)); G.state.filter.inv = 'unpaid'; G.state.batch = null; location.hash = '#/invoices'; });
+  };
+  G.act('runBatch', () => createBatch(G.unbilled().map(r => r.newData)));
+  G.act('batchGo', () => createBatch(G.unbilled(batchRange()).map(batchData)));
+  G.actChange.batchTick = el => { const b = batch(), id = el.dataset.id;
+    if (el.dataset.voided === '1') { if (el.checked) b.on.add(id); else b.on.delete(id); } else if (el.checked) b.off.delete(id); else b.off.add(id); G.render(); };
+  G.actChange.batchRange = el => { batch()[el.dataset.key] = el.value || ''; G.render(); };
+  G.act('batchAll', d => { const b = batch(), rows = G.unbilled(batchRange());
+    if (d.val === 'none') { rows.forEach(r => { b.off.add(r.cid); b.on.delete(r.cid); }); } else { b.off.clear(); rows.forEach(r => { if (hasVoid(r)) b.on.add(r.cid); }); } G.render(); });
+  V.batch = {
+    title: 'Invoice everyone', tab: 'invoices',
+    render() {
+      const b = batch(), rows = G.unbilled(batchRange()), chosen = rows.map(batchData).filter(d => d && d.items.length), tot = chosen.reduce((s, d) => s + G.calcDoc(d).total, 0);
+      const list = rows.length ? `<div class="list">${rows.map(r => { const nv = r.newData ? r.newData.visitIds.length : 0;
+        const main = hasNew(r) ? `<label class="row"><input type="checkbox" data-act-change="batchTick" data-id="${r.cid}" ${batchNew(r) ? 'checked' : ''}>
+          <div class="main"><b>${h(G.customer(r.cid).name)}</b><small>${r.jobs.map(j => h(j.title)).join(', ')}${nv ? ` · ${nv} visit${nv > 1 ? 's' : ''}` : ''}</small></div>
+          <div class="right"><div class="amt">${money(r.newTotal)}</div></div></label>` : `<div class="row"><div class="main"><b>${h(G.customer(r.cid).name)}</b><small>No other work waiting</small></div></div>`;
+        const vline = hasVoid(r) ? `<label class="row sub-row"><input type="checkbox" data-act-change="batchTick" data-id="${r.cid}" data-voided="1" ${batchVoid(r) ? 'checked' : ''}>
+          <div class="main"><small class="red-t">${r.voidedCount} ${r.voidedCount === 1 ? 'visit was' : 'visits were'} on voided ${voidNo(r)}: left out unless ticked</small></div>
+          <div class="right"><div class="amt">${money(r.voidTotal)}</div></div></label>` : '';
+        return main + vline; }).join('')}</div>`
+        : G.empty(b.from || b.to ? 'No work waiting in these dates.' : 'Nothing waiting to be invoiced ✓');
+      return `<p class="small muted pad-l">Everyone's work is ticked, except visits that were on a voided invoice before. Untick anyone to leave them for later.</p>
+        <div class="head-row"><a href="#" data-act="batchAll" data-val="all">Tick all</a><a href="#" data-act="batchAll" data-val="none">Untick all</a></div>
+        ${list}
+        <details class="card" data-key="batchMore" ${b.from || b.to ? 'open' : ''}><summary>More: only work done between two dates</summary>
+          <div class="grid2">${G.fld('From', 'from', b.from, 'date', 'data-act-change="batchRange" data-key="from"')}${G.fld('To', 'to', b.to, 'date', 'data-act-change="batchRange" data-key="to"')}</div>
+          <p class="small muted">A visit counts by its date; a fixed-price job by its last finished visit.</p></details>
+        <button class="btn gold block" data-act="batchGo" ${chosen.length ? '' : 'disabled'}>Create ${chosen.length} invoice${chosen.length === 1 ? '' : 's'} · ${money(tot)}</button>`;
+    }
+  };
 
   // ---------- payments log ----------
   V.payments = {

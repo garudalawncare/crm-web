@@ -259,15 +259,9 @@
   }
 
   // ---------- forms ----------
-  G.customerForm = function (c, after) {
-    const isNew = !c, S = G.db().settings; c = c || { tags: [] };
-    const sheet = G.openSheet(`<h2>${isNew ? 'New customer' : 'Edit customer'}</h2><form autocomplete="off">
-      ${G.fld('Name *', 'name', c.name, 'text', 'required placeholder="First and last name"')}
-      <div class="grid2">${G.fld('Phone', 'phone', G.phoneFmt(c.phone), 'tel', 'placeholder="+1-000-000-0000" data-phone')}${G.fld('Mobile', 'phone2', G.phoneFmt(c.phone2), 'tel', 'placeholder="+1-000-000-0000" data-phone')}</div>
-      ${G.fld('Email', 'email', c.email, 'email')}
-      ${isNew ? G.fld('Service address (property)', 'propAddress', '', 'text', 'placeholder="123 Main St, City"') + G.fld('Price per cut ($, optional)', 'pricePerCut', '', 'number', 'step="0.01" inputmode="decimal"') : ''}
-      <details ${isNew ? '' : 'open'}><summary class="more-sum">More details</summary>
-      ${G.fld('Business name (optional)', 'company', c.company)}
+  // The customer's optional details, shared by the full form and the quick one opened while making a job (Sunday pack,
+  // 14 Dec: "More details…" there shows the same fields).
+  G.customerMoreHtml = (c, isNew) => { const S = G.db().settings; return `${G.fld('Business name (optional)', 'company', c.company)}
       ${G.fld('Billing address' + (isNew ? ' (if different)' : ''), 'billingAddress', c.billingAddress)}
       <div class="grid2">${G.sel('Payment terms', 'payTerm', c.payTerm || '', [['', 'Default (' + G.termLabel(S.payTerm) + ')']].concat(G.TERMS.map(t => [t[0], t[1]])))}${G.fld('Discount %', 'discountPct', c.discountPct || '', 'number', 'step="0.1" min="0" max="100"')}</div>
       <div class="grid2">${G.sel('Send invoices by', 'delivery', c.delivery || '', G.DELIVERY)}${G.sel('Lead source', 'source', c.source || '', G.LEAD_SOURCES)}</div>
@@ -275,16 +269,26 @@
       <label class="checkline"><input type="checkbox" name="prospect" ${c.prospect ? 'checked' : ''}> Prospect (quoted, not a customer yet)</label>
       ${G.area('Job instructions (shown on every visit)', 'jobInstructions', c.jobInstructions, 'placeholder="Gate code 1234, dog in backyard"')}
       ${G.area('Private notes', 'notes', c.notes)}
-      ${G.customFieldsHtml('customer', c)}
+      ${G.customFieldsHtml('customer', c)}`; };
+  G.customerMoreRead = (c, fd) => {
+    Object.assign(c, { company: fd.get('company').trim(), email: (fd.get('email') || '').trim(), phone2: G.phoneClean(fd.get('phone2') || ''), billingAddress: fd.get('billingAddress').trim(),
+      source: fd.get('source'), notes: fd.get('notes').trim(), tags: fd.get('tags').split(',').map(x => x.trim()).filter(Boolean), payTerm: fd.get('payTerm'),
+      discountPct: +fd.get('discountPct') || 0, delivery: fd.get('delivery'), referredBy: fd.get('referredBy').trim(), prospect: !!fd.get('prospect'), jobInstructions: fd.get('jobInstructions').trim() });
+    G.readCustomFields('customer', c, fd);
+  };
+  G.customerForm = function (c, after) {
+    const isNew = !c; c = c || { tags: [] };
+    const sheet = G.openSheet(`<h2>${isNew ? 'New customer' : 'Edit customer'}</h2><form autocomplete="off">
+      ${G.fld('Name *', 'name', c.name, 'text', 'required placeholder="First and last name"')}
+      <div class="grid2">${G.fld('Phone', 'phone', G.phoneFmt(c.phone), 'tel', 'placeholder="+1-000-000-0000" data-phone')}${G.fld('Mobile', 'phone2', G.phoneFmt(c.phone2), 'tel', 'placeholder="+1-000-000-0000" data-phone')}</div>
+      ${G.fld('Email', 'email', c.email, 'email')}
+      ${isNew ? G.fld('Service address (property)', 'propAddress', '', 'text', 'placeholder="123 Main St, City"') + G.fld('Price per cut ($, optional)', 'pricePerCut', '', 'number', 'step="0.01" inputmode="decimal"') : ''}
+      <details ${isNew ? '' : 'open'}><summary class="more-sum">More details</summary>
+      ${G.customerMoreHtml(c, isNew)}
       </details>
       ${G.formEnd('Save customer')}</form>`, fd => {
-      Object.assign(c, {
-        name: fd.get('name').trim(), company: fd.get('company').trim(), phone: G.phoneClean(fd.get('phone')), phone2: G.phoneClean(fd.get('phone2')),
-        email: fd.get('email').trim(), billingAddress: fd.get('billingAddress').trim(), source: fd.get('source'), notes: fd.get('notes').trim(),
-        tags: fd.get('tags').split(',').map(x => x.trim()).filter(Boolean), payTerm: fd.get('payTerm'), discountPct: +fd.get('discountPct') || 0,
-        delivery: fd.get('delivery'), referredBy: fd.get('referredBy').trim(), prospect: !!fd.get('prospect'), jobInstructions: fd.get('jobInstructions').trim()
-      });
-      G.readCustomFields('customer', c, fd);
+      c.name = fd.get('name').trim(); c.phone = G.phoneClean(fd.get('phone'));
+      G.customerMoreRead(c, fd);
       if (isNew) {
         c.created = G.today(); G.add('customers', c);
         const pa = (fd.get('propAddress') || '').trim() || c.billingAddress;

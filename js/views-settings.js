@@ -59,7 +59,7 @@
   // ---------- display: text size and what each screen shows ----------
   const SCALES = [[0.85, 'Smallest'], [0.9, 'Small'], [0.95, 'Medium'], [1, 'Normal']];
   const GROUPS = [
-    ['Today screen', ['todayStrip', 'todayNums', 'todayNext', 'todayTodo', 'todayJobs', 'todayBilling', 'todayOwing', 'todayTomorrow', 'todayMonth']],
+    ['Today screen', ['todayActivity', 'todayLeads', 'todayStrip', 'todayNums', 'todayNext', 'todayTodo', 'todayJobs', 'todayBilling', 'todayOwing', 'todayTomorrow', 'todayMonth']],
     ['Job rows (Today, Schedule, Route)', ['rowAddress', 'rowJob', 'rowTime', 'rowTags']],
     ['Customer page', ['custUpcoming', 'custDetails']],
     ['Route', ['routeMap']]
@@ -77,7 +77,7 @@
           <div class="seg">${[['agenda', 'Agenda'], ['dense', 'Dense']].map(([v, t]) => `<button type="button" class="${(G.db().settings.monthViewStyle || 'agenda') === v ? 'on' : ''}" data-act="monthStyle" data-val="${v}">${t}</button>`).join('')}</div>
           <p class="small muted">Agenda: day numbers with a count, the chosen day's jobs listed below. Dense: every day shows its customers' names; slide sideways to see the whole week.</p></div>
         <p class="small muted pad-l">Untick anything you don't want to see. Nothing is deleted — it is only hidden.</p>
-        ${GROUPS.map(([t, keys]) => box(t, keys)).join('')}
+        ${GROUPS.map(([t, keys]) => box(t, keys.filter(k => k !== 'todayActivity' || G.WEB))).join('')}
         <div class="card"><h3>Addresses</h3>
           <label class="checkline"><input type="checkbox" data-act-change="addrLookup" ${G.db().settings.addrLookup === false ? '' : 'checked'}> Suggest addresses while I type</label>
           <p class="small muted">Addresses already in the app and the address list on this phone come first; then Google suggests addresses near your business address (needs the Google Maps key in Settings → Maps). Picking one also saves where it is, so the property shows on the route map straight away; an address typed out is placed when it is saved.</p></div>
