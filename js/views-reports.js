@@ -79,7 +79,7 @@
       : `<span class="muted small">${rows.length} record${rows.length === 1 ? '' : 's'} · total</span><div class="big">${money(total)}</div>`;
     G.openSheet(`<h2>${h(title)}</h2><div class="card">${head}</div>
       ${rows.length ? `<div class="list">${rows.map(r => `<a class="row" ${r.href ? `href="${r.href}"` : ''}><div class="avatar sm">${r.icon || '•'}</div><div class="main"><b>${h(r.title)}</b><small>${h(r.sub || '')}</small></div>${unit ? `<span class="amt">${h(r.note || '')}</span>` : `<span class="amt ${r.amount < 0 ? 'owe' : ''}">${money(r.amount)}</span>`}</a>`).join('')}</div>` : G.empty('Nothing in this period.')}
-      <div class="actions"><button class="btn alt" id="drCsv">Export (Excel)</button><button class="btn alt" data-act="close">Close</button></div>`);
+      <div class="actions"><button class="btn alt lockdep" id="drCsv">${G.lockMark()}Export (Excel)</button><button class="btn alt" data-act="close">Close</button></div>`);
     G.$('#drCsv').onclick = () => { const R = G.reportRange(); G.xlsxExport({ title, base: title, sheets: [{ name: 'Records', rows: unit ? [['Record', 'Details', 'Note']].concat(rows.map(r => [r.title, r.sub, r.note || ''])) : [['Record', 'Details', 'Amount']].concat(rows.map(r => [r.title, r.sub, +r.amount || 0])) }], from: R.from, to: R.to }); };
     G.drillLast = { title, rows, total, unit };
   });
@@ -162,12 +162,12 @@
           ${stat(`Unpaid invoices · ${owing.length}`, ow, `href="#/reports/aging"`, '', owing.some(i => G.invStatus(i) === 'overdue'))}
           ${stat(G.taxName() + ' to remit', r2(m.tax - m.itc), go('summary', 'this_month'))}</div>`;
         return `<a class="btn block big-btn" href="#/reports/health">📊 Business health</a>` + snap + LIST.filter(([sec]) => sec !== 'Overview').map(([sec, items]) => `<div class="section-h"><h2>${sec}</h2></div><div class="list">${items.map(([k, i, t, sub]) => `<a class="row" href="#/reports/${k}"><div class="avatar sm">${i}</div><div class="main"><b>${h(t)}</b><small>${h(sub)}</small></div><span class="muted">›</span></a>`).join('')}</div>`).join('')
-          + `<div class="section-h"><h2>Export everything (Excel)</h2></div><div class="actions wrap-actions">${[['exportInvoices', 'Invoices'], ['exportPayments', 'Payments'], ['exportJobs', 'Jobs'], ['custCsv', 'Customers'], ['exportQbo', 'QuickBooks']].map(([a, t]) => `<button class="btn alt" data-act="spaceExport" data-do="${a}">${G.spaceOpen() ? '' : '🔒 '}${t}</button>`).join('')}</div>`;
+          + `<div class="section-h"><h2>Export everything (Excel)</h2></div><div class="actions wrap-actions">${[['exportInvoices', 'Invoices'], ['exportPayments', 'Payments'], ['exportJobs', 'Jobs'], ['custCsv', 'Customers'], ['exportQbo', 'QuickBooks']].map(([a, t]) => `<button class="btn alt lockdep" data-act="spaceExport" data-do="${a}">${G.lockMark()}${t}</button>`).join('')}</div>`;
       }
       const def = LIST.flatMap(x => x[1]).find(x => x[0] === id);
       G.setTitle(def[2]);
       const body = R[id]();
-      return `<div class="actions rep-actions"><button class="btn" data-act="repPdf">📄 PDF</button><button class="btn alt" data-act="repExport">⬇ Excel</button></div>` + body;
+      return `<div class="actions rep-actions"><button class="btn" data-act="repPdf">📄 PDF</button><button class="btn alt lockdep" data-act="repExport">${G.lockMark()}⬇ Excel</button></div>` + body;
     }
   };
   const R = {};
@@ -386,14 +386,21 @@
     const key = j => j.propertyId || ('c:' + j.customerId);
     G.all('visits').filter(v => v.status === 'done' && inR(v.date, rg.from, rg.to)).forEach(v => { const j = G.get('jobs', v.jobId); if (!j) return; const b = by[key(j)] || (by[key(j)] = { j, rev: 0, min: 0, n: 0 }); b.rev += G.visitValue(v); b.n++; });
     Q.time(rg.from, rg.to).forEach(t => { const j = G.get('jobs', t.jobId); if (!j) return; const b = by[key(j)] || (by[key(j)] = { j, rev: 0, min: 0, n: 0 }); b.min += +t.minutes || 0; });
-    const rows = Object.values(by).filter(b => b.min >= MIN_MINS).map(b => ({ j: b.j, rev: r2(b.rev), h: b.min / 60, n: b.n, rate: r2(b.rev / (b.min / 60)) })).sort((a, b) => a.rate - b.rate);
-    const noTime = Object.values(by).filter(b => !b.min).length, tooLittle = Object.values(by).filter(b => b.min && b.min < MIN_MINS).length;
+    // Every property with time logged is listed (replay Day 19, owner 15 Dec: five 1-minute entries read as "no time logged"):
+    // a rate where there are 30 minutes or more, the minutes and "too little time for a fair rate" where there are fewer.
+    const mk = b => ({ j: b.j, rev: r2(b.rev), h: b.min / 60, min: b.min, n: b.n, rate: b.min >= MIN_MINS ? r2(b.rev / (b.min / 60)) : null });
+    const rows = Object.values(by).filter(b => b.min >= MIN_MINS).map(mk).sort((a, b) => a.rate - b.rate);
+    const little = Object.values(by).filter(b => b.min > 0 && b.min < MIN_MINS).map(mk).sort((a, b) => b.min - a.min);
+    const noTime = Object.values(by).filter(b => !b.min).length, logged = rows.length + little.length, mins = sum(rows.concat(little), r => r.min);
     const all = rows.length ? r2(sum(rows, r => r.rev) / rows.reduce((s, r) => s + r.h, 0)) : 0;
     const name = r => (G.property(r.j.propertyId) || {}).address || G.customer(r.j.customerId).name;
-    setExport(`per-hour-${rg.from}-${rg.to}`, [['Property', 'Customer', 'Visits', 'Hours', 'Revenue (excl. ' + G.taxName() + ')', '$ per hour']].concat(rows.map(r => [name(r), G.customer(r.j.customerId).name, r.n, r2(r.h), r.rev, r.rate])), { title: '$ per hour by property' });
-    return rangeBar() + `<div class="stats"><div class="stat"><b>${money(all)}</b><span>Average per hour</span></div><div class="stat"><b>${rows.length}</b><span>Properties with time logged</span></div></div>
-      <p class="small muted pad-l">Slowest first. Uses clock in / out time; ${noTime} propert${noTime === 1 ? 'y' : 'ies'} had work but no time logged and ${noTime === 1 ? 'is' : 'are'} left out${tooLittle ? `, and ${tooLittle} with under ${MIN_MINS} minutes clocked (too little time for a fair rate)` : ''}.</p>
-      ${rows.length ? `<div class="list">${rows.map(r => `<a class="row" href="#/job/${r.j.id}"><div class="main"><b>${h(name(r))}</b><small>${h(G.customer(r.j.customerId).name)} · ${G.nOf(r.n, 'visit', 'visits')} · ${G.fmtHours(Math.round(r.h * 60))} · ${money(r.rev)}</small></div><span class="amt ${r.rate < all * 0.75 ? 'owe' : ''}">${money(r.rate)}/h</span></a>`).join('')}</div>` : G.empty('No time logged in this period. Clock in and out on visits to see this.')}`;
+    setExport(`per-hour-${rg.from}-${rg.to}`, [['Property', 'Customer', 'Visits', 'Hours', 'Revenue (excl. ' + G.taxName() + ')', '$ per hour']].concat(rows.concat(little).map(r => [name(r), G.customer(r.j.customerId).name, r.n, r2(r.h), r.rev, r.rate == null ? `too little time (under ${MIN_MINS} min)` : r.rate])), { title: '$ per hour by property' });
+    const line = r => `<a class="row" href="#/job/${r.j.id}"><div class="main"><b>${h(name(r))}</b><small>${h(G.customer(r.j.customerId).name)} · ${G.nOf(r.n, 'visit', 'visits')} · ${G.fmtHours(Math.round(r.min))} · ${money(r.rev)}</small></div>${r.rate == null ? '<span class="small muted">too little time for a fair rate</span>' : `<span class="amt ${r.rate < all * 0.75 ? 'owe' : ''}">${money(r.rate)}/h</span>`}</a>`;
+    return rangeBar() + `<div class="stats"><div class="stat"><b>${rows.length ? money(all) : '—'}</b><span>Average per hour</span></div><div class="stat"><b>${logged}</b><span>Properties with time logged</span></div></div>
+      <p class="small muted pad-l" id="perHourSays">A rate needs ${MIN_MINS} minutes or more clocked on a property. ${logged ? `${logged} propert${logged === 1 ? 'y has' : 'ies have'} time logged (${G.fmtHours(mins)} in all)${little.length ? `; ${little.length} with under ${MIN_MINS} minutes ${little.length === 1 ? 'is' : 'are'} listed without a rate` : ''}.` : 'No time logged in this period.'}${noTime ? ` ${noTime} propert${noTime === 1 ? 'y' : 'ies'} had work but no time logged.` : ''} Slowest first; uses clock in / out time.</p>
+      ${rows.length ? `<div class="list">${rows.map(line).join('')}</div>` : ''}
+      ${little.length ? `<div class="section-h"><h2>Too little time for a fair rate · ${little.length}</h2></div><div class="list" id="perHourLittle">${little.map(line).join('')}</div>` : ''}
+      ${logged ? '' : G.empty('No time logged in this period. Use Clock in on a visit.')}`;
   };
 
   // Booked revenue: what scheduled visits in the next 30 and 60 days are worth (before tax).
@@ -450,8 +457,12 @@
       { title: `Season ${yB} vs ${yA}`, sub: `${yB} compared with ${yA}`, summary: [[yB, money(totB)], [yA, money(totA)], ['Came back', rate + '%'], ['Lost revenue', money(lostRev)]] });
     const yChips = [...new Set(years.concat(thisY))].sort().reverse().slice(0, 6);
     const two = (l, a, b) => `<div class="row"><div class="main"><b>${h(l)}</b><small>${yB} ${money(b)} → ${yA} ${money(a)}</small></div><div class="right"><span class="amt">${money(a)}</span>${delta(a, b)}</div></div>`;
-    if (!B.length) return `<div class="chips">${yChips.map(y => `<button class="chip ${y === yA ? 'on' : ''}" data-act="seasonA" data-val="${y}">${y}</button>`).join('')}</div>`
-      + G.empty(`Nothing for ${yB} to compare with.<br><a href="#/past">Load past seasons</a> from your old app to compare.`);
+    // Nothing the season before: the screen still shows this season, as its PDF and Excel do (E1, 15 Dec: the screen was empty
+    // while the export had the figures), and says what is missing.
+    if (!B.length) return `<div class="chips">${yChips.map(y => `<button class="chip ${y === yA ? 'on' : ''}" data-act="seasonA" data-val="${y}">${y}</button>`).join('')}</div>
+      <p class="small muted pad-l" id="seasonNone">Nothing for ${yB} to compare with. <a href="#/past">Load past seasons</a> from your old app to compare.</p>
+      <div class="stats"><div class="stat"><b>${money(totA)}</b><span>${yA}${yA === thisY ? ' so far' : ''}</span></div><div class="stat"><b>${Object.keys(ca).length}</b><span>Customers</span></div></div>
+      ${Object.keys(ca).length ? `<div class="section-h"><h2>Customers in ${yA}</h2></div><div class="list">${Object.keys(ca).sort((x, y) => ca[y].net - ca[x].net).map(id => `<a class="row" href="#/customer/${id}"><div class="main"><b>${h(nm(id))}</b><small>${ca[id].n} invoice${ca[id].n === 1 ? '' : 's'}</small></div><span class="amt">${money(r2(ca[id].net))}</span></a>`).join('')}</div>` : G.empty(`Nothing in ${yA} yet.`)}`;
     return `<div class="chips">${yChips.map(y => `<button class="chip ${y === yA ? 'on' : ''}" data-act="seasonA" data-val="${y}">${y}</button>`).join('')}</div>
       <p class="small muted pad-l">${yA} compared with ${yB}${yA === thisY ? ` (${yA} so far)` : ''}. Revenue before tax; includes past seasons you loaded.</p>
       <div class="stats"><div class="stat"><b>${money(totA)}</b><span>${yA}</span>${delta(totA, totB)}</div><div class="stat"><b>${money(totB)}</b><span>${yB}</span></div>
@@ -535,23 +546,29 @@
 
   // ---- aging ----
   R.aging = () => {
-    const asOf = G.state.filter.agingAsOf || G.today();
-    // Balance as of the date: invoice total minus payments received up to that date.
-    const open = G.all('invoices').filter(i => i.status === 'open' && i.issued <= asOf).map(i => {
+    const t = G.today(), asOf = G.state.filter.agingAsOf || t, past = asOf !== t;
+    // As of today: the same invoices and balances as the Unpaid tile and everywhere else (G.isOpenInv, G.balanceOf — replay
+    // Day 19, owner 15 Dec: a payment dated after today counted on the tile but not here). Only another date filters
+    // payments by their date: invoice total minus payments received up to that date.
+    const today = () => G.all('invoices').filter(i => G.isOpenInv(i) && G.balanceOf(i) > 0.004).map(i => ({ i, bal: r2(G.balanceOf(i)), late: i.due && i.due < t ? G.daysBetween(i.due, t) : 0 }));
+    const open = (!past ? today() : G.all('invoices').filter(i => i.status === 'open' && i.issued <= asOf).map(i => {
       const bal = r2(G.calcDoc(i).total - G.paymentsFor(i.id).filter(p => p.date <= asOf).reduce((a, p) => a + (+p.amount || 0), 0));
       return { i, bal, late: i.due && i.due < asOf ? G.daysBetween(i.due, asOf) : 0 };
-    }).filter(x => x.bal > 0.004).sort((a, b) => b.late - a.late || b.bal - a.bal);
+    })).filter(x => x.bal > 0.004).sort((a, b) => b.late - a.late || b.bal - a.bal);
     // Average days to pay, per customer: the one shared rule (G.daysToPay — the owner's decision of 8 Dec: paid invoices
     // only, payments made by the "as of" date); an open bill's own lateness is on its line.
     const dtp = {}, avgDays = cid => (cid in dtp ? dtp[cid] : (dtp[cid] = G.daysToPay(cid, asOf)));
     const B = [['Not due', x => x.late <= 0], ['1–30 days', x => x.late > 0 && x.late <= 30], ['31–60 days', x => x.late > 30 && x.late <= 60], ['61–90 days', x => x.late > 60 && x.late <= 90], ['90+ days', x => x.late > 90]];
     setExport(`aging-${asOf}`, [['Invoice', 'Customer', 'Issued', 'Due', 'Days late', 'Balance', 'Reminders sent', 'Customer avg days to pay']].concat(open.map(x => [x.i.num, G.customer(x.i.customerId).name, x.i.issued, x.i.due, x.late, x.bal, (x.i.reminders || []).length, avgDays(x.i.customerId) == null ? '' : avgDays(x.i.customerId)])), { sub: 'As of ' + G.fmtDateY(asOf), summary: [['Invoices owing', String(open.length)], ['Total owing', money(sum(open, x => x.bal))], ['Late', money(sum(open.filter(x => x.late > 0), x => x.bal))]] });
-    return `${G.fld('As of', 'agingAsOf', asOf, 'date', 'data-act-change="agingAsOf"')}
+    // another date than today says so, with today's figure, so a date left from earlier is never read as today
+    const pastLine = past ? `<p class="note" id="agingPast">Owed on ${h(G.fmtDate(asOf))}, not today. Today: <b>${money(sum(today(), x => x.bal))}</b> · <a href="#" data-act="agingToday">Show today</a></p>` : '';
+    return `${pastLine}${G.fld('As of', 'agingAsOf', asOf, 'date', 'data-act-change="agingAsOf"')}
       <div class="aging">${B.map(([l, f], n) => { const xs = open.filter(f), tot = sum(xs, x => x.bal); return `<div class="${tot ? 'tone t-' + G.agingTone(n) : ''}" ${drillable('ag' + n, () => ({ title: `Owing ${l}`, rows: xs.map(x => ({ href: `#/invoice/${x.i.id}`, icon: '🧾', title: `${G.docNo(x.i)} · ${G.customer(x.i.customerId).name}`, sub: x.late ? x.late + ' days late' : 'not due', amount: x.bal })) }))}><small>${l}</small><b>${G.WEB ? money(tot) : G.moneyShort(tot)}</b></div>`; }).join('')}</div>
       ${open.length ? `<p class="aging-total" id="agingTotal"><b>Total owing ${money(sum(open, x => x.bal))}</b> · late ${money(sum(open.filter(x => x.late > 0), x => x.bal))}</p>` : ''}
       ${open.length ? `<div class="list">${open.map(x => { const c = G.customer(x.i.customerId), ad = avgDays(c.id); return `<a class="row" href="#/invoice/${x.i.id}"><div class="main"><b>${h(c.name)}</b><small>${G.docNo(x.i)} · ${x.late ? `<span class="red-t">${G.nOf(x.late, 'day late', 'days late')}</span>` : 'not due'}${(x.i.reminders || []).length ? ' · ' + x.i.reminders.length + ' reminder' + (x.i.reminders.length > 1 ? 's' : '') : ''}${ad != null ? ' · pays in ~' + ad + ' days' : ''}</small></div><span class="amt ${x.late ? 'owe' : ''}">${money(x.bal)}</span></a>`; }).join('')}</div>` : G.empty('Nothing owing as of this date 🎉')}`;
   };
   G.actChange.agingAsOf = el => { G.state.filter.agingAsOf = el.value; G.render(); };
+  G.act('agingToday', () => { delete G.state.filter.agingAsOf; G.render(); });
 
   // ---- quote win rate ----
   R.quotes = () => {
@@ -641,19 +658,21 @@
         <p class="small muted pad-l">Work value = the price of the visits completed that day (excl. ${h(G.taxName())}). Use the timer to see $ per hour.</p>` : G.empty('No completed visits in this period.'));
   };
 
-  // Export everything (the whole books, as files) is in the locked space (security package; the owner's decision 4: a
-  // report's own Excel or PDF stays outside, as does a list screen's own export).
-  G.act('spaceExport', async (d, el, e) => { if (!(await G.unlockSpace('Exporting the whole books'))) return;
-    document.querySelectorAll('[data-act=spaceExport]').forEach(x => { x.textContent = x.textContent.replace(/^🔒 /, ''); }); const f = G.actions[d.do]; if (f) f(d, el, e); });
+  // Export everything (the whole books, as files) is in the locked space (security package). Decision 4 revised by the owner
+  // (15 Dec, after E1): every spreadsheet export is in it — a report's own Excel and a list's own export too; a single
+  // invoice, quote or statement PDF and a report's PDF stay outside.
+  // Since 15 Dec every spreadsheet export asks the lock itself (G.xlsxExport, the QuickBooks file), so these only pass on.
+  G.act('spaceExport', (d, el, e) => { const f = G.actions[d.do]; if (f) return f(d, el, e); });
   // QuickBooks Online invoice import format (one row per line item). Dates as DD/MM/YYYY (Canadian QuickBooks).
-  G.act('exportQbo', () => {
+  G.act('exportQbo', async () => {
+    const btn = G.fbLast(); if (!(await G.unlockSpace('Exporting a spreadsheet'))) return;
     const S = G.db().settings, d = s => s ? s.slice(8, 10) + '/' + s.slice(5, 7) + '/' + s.slice(0, 4) : '';
     const rows = [['InvoiceNo', 'Customer', 'InvoiceDate', 'DueDate', 'Terms', 'Memo', 'Item(Product/Service)', 'ItemDescription', 'ItemQuantity', 'ItemRate', 'ItemAmount', 'ItemTaxCode', 'ServiceDate']];
     G.all('invoices').filter(G.isSale).sort((a, b) => a.num - b.num).forEach(i => {
       const t = G.calcDoc(i), k = t.sub ? (t.sub - t.disc) / t.sub : 1;
       i.items.filter(it => !it.optional || it.accepted).forEach(it => rows.push([i.num, G.customer(i.customerId).name, d(i.issued), d(i.due), G.termLabel(i.payTerm || G.custTerm(i.customerId)), i.notes || '', G.serviceKey(it), it.desc, it.qty, r2(it.price * k), r2(it.qty * it.price * k), it.taxable === false ? 'Exempt' : `${G.taxName()} ON`, d(it.date)]));
     });
-    G.saveFile('quickbooks-invoices.csv', G.toCSV(rows), 'text/csv', false, { choose: true });   // on the phone: Save and Share (owner, 7 Dec)
+    G.saveFile('quickbooks-invoices.csv', G.toCSV(rows), 'text/csv', false, { choose: true, btn: btn || undefined });   // on the phone: Save and Share (owner, 7 Dec)
   });
 
   // ---------- Business health (N12): one page like the owner's Ledger app, from the app's own data ----------

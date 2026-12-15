@@ -224,7 +224,7 @@
   // same sign-in (nothing else about it changes: its 90 days, the business, the role).
   const FRESH_MS = 4 * 60000;
   G.codeFresh = () => { const a = P().auth; return !!(a && +a.codeAt > 0 && Date.now() - (+a.lag || 0) - a.codeAt < FRESH_MS); };
-  G.freshCode = async (what, again) => {
+  G.freshCode = async (what, again, note) => {
     if (!again && G.codeFresh()) return true;
     if (G.refreshSignIn) await G.refreshSignIn();
     const a = P().auth; if (!a || !a.access || a.pending || a.expired) { G.warn('Sign in again first (More → Account & sync).'); return false; }
@@ -233,7 +233,7 @@
     if (!f) { G.warn(`${what} needs the code from your authenticator app, and this account has none set up.`); return false; }
     return new Promise(res => {
       let ok = false;
-      G.openSheet(`<h2>Your code, please</h2><p class="small">${h(what)} needs the 6-digit code from your authenticator app (${h(a.email || 'this account')}), typed now.</p>
+      G.openSheet(`<h2>Your code, please</h2><p class="small">${h(what)} needs the 6-digit code from your authenticator app (${h(a.email || 'this account')}), typed now.${note ? ' ' + h(note) : ''}</p>
         <form id="freshCode" data-noask>${G.fld('Code', 'code', '', 'text', 'required inputmode="numeric" autocomplete="one-time-code" maxlength="8"')}${G.formEnd('Confirm')}</form>`, async fd => {
         const cur = P().auth, v = await cli().checkCode(cur, f.id, fd.get('code'));
         if (!v.ok) { G.warn(v.error); return false; }

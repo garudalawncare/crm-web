@@ -384,11 +384,12 @@
     const open = G.all('invoices').filter(i => i.customerId === c.id && G.isOpenInv(i));
     G.openSheet(`<h2>Record payment — ${h(c.name)}</h2>
       <p class="muted small">${open.length ? `Owes ${money(bal)} on ${open.length} invoice${open.length > 1 ? 's' : ''}. Paid oldest first; anything extra becomes credit for future invoices.` : 'Nothing owing — this will be saved as credit (pre-payment) and used on their next invoice.'}</p><form>
-      ${G.fld('Amount *', 'amount', bal ? bal.toFixed(2) : '', 'number', 'step="0.01" min="0.01" required inputmode="decimal"')}
-      ${G.methodChips('e-Transfer')}
-      ${G.fld('Date', 'date', G.today(), 'date')}
-      ${G.fld('Reference / note (e-Transfer ref, cheque #)', 'ref', '')}
-      ${G.formEnd('Save payment')}</form>`, fd => {
+      ${G.fld('Amount *', 'amount', d.amount || (bal ? bal.toFixed(2) : ''), 'number', 'step="0.01" min="0.01" required inputmode="decimal"')}
+      ${G.methodChips(d.method || 'e-Transfer')}
+      ${G.fld('Date', 'date', d.date || G.today(), 'date')}
+      ${G.fld('Reference / note (e-Transfer ref, cheque #)', 'ref', d.ref || '')}
+      ${G.formEnd('Save payment')}</form>`, (fd, form) => {
+      if (!G.futurePayOk(form, fd.get('date'))) return false;
       const r = G.applyPayment(c.id, +fd.get('amount'), fd.get('date') || G.today(), fd.get('method'), fd.get('ref').trim());
       G.save();
       G.toast(r.made.length ? `Paid ${r.made.length} invoice${r.made.length > 1 ? 's' : ''}${r.left > 0 ? ' · ' + money(r.left) + ' kept as credit' : ''}` : `${money(r.left)} saved as credit`);

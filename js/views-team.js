@@ -81,8 +81,11 @@
   G.act('tmInvite', async () => {
     if (!G.can('team')) return;
     G.openSheet(`<h2>Invite someone</h2><form>${G.fld('Their name', 'name', '', 'text', 'required maxlength="60" autocomplete="off"')}
-      ${G.sel('Role', 'role', 'office', [['admin', 'Admin'], ['office', 'Office'], ['crew', 'Crew'], ['intake', 'Lead feed']])}
-      <p class="small muted">Admin: everything except the team and Remove for good. Office: customers, schedule, quotes, invoices, payments, expenses, reports, timesheets. Crew: their own visits (a later build). Lead feed: a login for whatever lands your enquiries as leads — it sees nothing, and stays a lead feed. Admin and office set up two-factor.</p>
+      ${G.sel('Role', 'role', 'crew', [['crew', 'Crew'], ['office', 'Office'], ['admin', 'Admin'], ['intake', 'Lead feed']])}
+      <ul class="small muted role-lines" id="roleLines"><li><b>Crew</b> (the usual choice): their own visits — no prices, no invoices.</li>
+        <li><b>Office</b>: customers, schedule, quotes, invoices, payments, expenses, reports, timesheets. Sets up two-factor.</li>
+        <li><b>Admin</b>: everything except the team and Remove for good. Sets up two-factor.</li>
+        <li><b>Lead feed</b>: a login for whatever lands your enquiries as leads — it sees nothing, and stays a lead feed.</li></ul>
       <div class="actions sticky-actions"><button type="button" class="btn alt" data-act="close">Cancel</button><button class="btn">Make invite</button></div></form>`,
     once(async fd => {
       const r = await call('create_invite', { name: String(fd.get('name') || '').trim(), role: fd.get('role') });

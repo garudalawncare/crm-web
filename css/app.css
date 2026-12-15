@@ -247,6 +247,18 @@ table.items tr.opt td{color:var(--muted)}
 .grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s3)}
 .grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s2)}
 .checkline{display:flex;align-items:center;gap:var(--s3);min-height:var(--tap);font-size:var(--fs-body);cursor:pointer}
+/* A setting's tick answers the box and about an inch beside it, never the far end of its words or the empty row (owner,
+   15 Dec). An inch on a phone is about 150 screen units (CSS's own "in" is 96 units, ~0.6 inch there); with a mouse, 96.
+   The zone keeps the row's full height at any text size, and shows only while pressed. Links and other controls inside
+   the words keep working. Lists you pick from (label.row) keep the whole row. */
+:root{--tick-zone:150px}
+@media (pointer:fine){:root{--tick-zone:96px}}
+label.checkline{position:relative;pointer-events:none}
+label.checkline>*{pointer-events:none}
+label.checkline>input[type=checkbox],label.checkline>input[type=radio],label.checkline a,label.checkline button,label.checkline select,label.checkline input:not([type=checkbox]):not([type=radio]),label.checkline textarea{pointer-events:auto}
+label.checkline::before{content:'';position:absolute;left:calc(-1 * var(--s1));top:0;bottom:0;width:var(--tick-zone);min-height:var(--tap);pointer-events:auto;border-radius:var(--r-sm)}
+label.checkline:active::before{background:rgba(92,146,100,.18)}
+label.checkline>input[type=checkbox],label.checkline>input[type=radio]{position:relative;z-index:1}
 .checkline input,.li-checks input{flex:none;width:20px;height:20px;margin:0;accent-color:var(--green)}
 .sticky-actions{position:sticky;bottom:calc(-1 * (var(--s4) + var(--safe-b)));background:#fff;padding:var(--s3) 0 var(--s1);margin-bottom:calc(-1 * var(--s1));box-shadow:0 -8px 12px -10px rgba(0,0,0,.15)}
 .more-sum{cursor:pointer;font-weight:600;color:var(--green);min-height:var(--tap);display:flex;align-items:center}
@@ -282,6 +294,7 @@ table.items tr.opt td{color:var(--muted)}
 .daypick input{display:none}
 .daypick span{display:grid;place-items:center;min-height:var(--tap);border-radius:var(--r-sm);border:1px solid var(--input);background:#fff;font-weight:600;font-size:var(--fs-label);cursor:pointer}
 .daypick input:checked+span{background:var(--green);border-color:var(--green);color:#fff}
+.day-note{color:var(--gold-t);margin:var(--s1) 0 0}.rule-says{margin:var(--s2) 0 0;font-weight:600;color:var(--green)}.role-lines{margin:var(--s2) 0;padding-left:var(--s4)}.pay-row{cursor:pointer}
 .chip-radio input{display:none}
 .chip-radio span{display:inline-flex;align-items:center;min-height:40px;border:1px solid var(--input);border-radius:999px;padding:0 var(--s4);font-weight:600;font-size:var(--fs-label);background:#fff;cursor:pointer}
 .chip-radio input:checked+span{background:var(--green);border-color:var(--green);color:#fff}
@@ -385,6 +398,8 @@ table.items td.d{overflow-wrap:anywhere}
 /* display settings: a checkbox row reads as a plain list line */
 .list label.row{cursor:pointer}
 .seg button{white-space:nowrap}
+/* a choice of four or more (Invoice look's Layout, owner's video 15 Dec): two by two at phone width, the words may wrap */
+@media (max-width:600px){.seg.many{display:grid;grid-template-columns:1fr 1fr;gap:var(--s1)}.seg.many button{white-space:normal;line-height:1.2;padding:var(--s1) var(--s2);min-height:44px}}
 
 /* street map on the route */
 .map-wrap{position:relative;margin-bottom:var(--s3)}
@@ -417,6 +432,7 @@ table.items td.d{overflow-wrap:anywhere}
 .ac-item{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:#fff;padding:var(--s3);min-height:var(--tap);cursor:pointer}
 .ac-item:last-child{border-bottom:0}
 .ac-note{padding:var(--s3);min-height:var(--tap)}.ac-retry{border:0;background:none;padding:0;color:var(--green);font:inherit;text-decoration:underline;cursor:pointer}
+.addr-note{margin:var(--s1) 0 0;padding:var(--s2) var(--s3);background:var(--gold-soft);color:var(--gold-t);border-radius:var(--r-sm)}
 .ac-item b{display:block;font-weight:600;font-size:var(--fs-body)}
 .ac-item small{display:block;color:var(--muted);font-size:var(--fs-secondary)}
 .ac-item:active{background:var(--sage-soft)}

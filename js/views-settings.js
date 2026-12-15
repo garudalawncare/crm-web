@@ -70,7 +70,7 @@
       const sc = +G.db().settings.fsScale || 1;
       const box = (title, keys) => `<div class="section-h"><h2>${h(title)}</h2></div><div class="list">${keys.map(k => `<label class="row"><input type="checkbox" data-act-change="showToggle" data-key="${k}" ${G.show(k) ? 'checked' : ''}><div class="main"><b>${h(G.SHOW[k][0])}</b></div></label>`).join('')}</div>`;
       return `<div class="card"><h3>Text size</h3>
-          <div class="seg">${SCALES.map(([v, t]) => `<button type="button" class="${Math.abs(sc - v) < 0.01 ? 'on' : ''}" data-act="fsScale" data-val="${v}">${t}</button>`).join('')}</div>
+          <div class="seg${SCALES.length > 3 ? ' many' : ''}">${SCALES.map(([v, t]) => `<button type="button" class="${Math.abs(sc - v) < 0.01 ? 'on' : ''}" data-act="fsScale" data-val="${v}">${t}</button>`).join('')}</div>
           <div class="row" style="border:0;padding:0"><div class="avatar">SC</div><div class="main"><b>Sample Customer</b><small>123 Main St, Springfield · Service</small></div><span class="amt">$50.00</span></div>
           <p class="small muted">This changes every screen. Android's own font size still applies on top.</p></div>
         <div class="card"><h3>Schedule · Month view</h3>
@@ -95,7 +95,7 @@
     title: 'Invoice look', tab: 'more',
     render() {
       const S = G.db().settings, D = Object.assign({}, G.DOC_DEFAULTS, S.doc || {});
-      const seg = (k, opts) => `<div class="seg">${opts.map(([v, t]) => `<button type="button" class="${D[k] === v ? 'on' : ''}" data-act="docSet" data-k="${k}" data-val="${v}">${t}</button>`).join('')}</div>`;
+      const seg = (k, opts) => `<div class="seg${opts.length > 3 ? ' many' : ''}">${opts.map(([v, t]) => `<button type="button" class="${D[k] === v ? 'on' : ''}" data-act="docSet" data-k="${k}" data-val="${v}">${t}</button>`).join('')}</div>`;
       const tick = (k, t) => `<label class="checkline"><input type="checkbox" data-act-change="docTick" data-k="${k}" ${D[k] ? 'checked' : ''}> ${t}</label>`;
       return `<p class="small muted pad-l">Company name, phone, email, website, address and ${h(G.taxName())} number come from Business settings. Changes apply to PDFs made from now on — an invoice already sent keeps the look it was sent with.</p>
         <div class="card"><h3>Header</h3>
@@ -574,9 +574,18 @@
     settings: 'Business settings', docset: 'Invoice look', fields: 'Custom fields', leadset: 'Leads settings' };
   G.spaceOpen = () => Date.now() < openUntil;
   const here = () => (G.hashPath().replace(/^#\/?/, '') || '').split('/')[0];
+  // A control that shows the lock (🔒 while shut) carries class "lockdep": the screen is drawn again when the window opens
+  // or shuts, so the lock it shows is always the lock as it is (E1, 15 Dec: Reports kept its open look after the window shut).
+  const lockScreen = () => G.SPACE[here()] || here() === 'settings' || !!document.querySelector('#view .lockdep');
   G.spaceClose = () => { const was = openUntil > 0; openUntil = 0; clearTimeout(closer);
-    if (was && (G.SPACE[here()] || here() === 'settings') && !G.sheetOpen()) G.render(); };
-  const opened = () => { openUntil = Date.now() + OPEN_MS; clearTimeout(closer); closer = setTimeout(G.spaceClose, OPEN_MS + 50); return true; };
+    if (was && lockScreen() && !G.sheetOpen()) G.render(); };
+  const opened = () => { openUntil = Date.now() + OPEN_MS; clearTimeout(closer); closer = setTimeout(G.spaceClose, OPEN_MS + 50);
+    setTimeout(() => { if (lockScreen() && !G.sheetOpen()) G.render(); }, 0); return true; };
+  // the one shared window, said where it is opened (owner, 15 Dec)
+  const SHARED = 'This opens Business settings, Backup and Exports for 5 minutes.';
+  G.spaceShared = SHARED;
+  // the lock as a control shows it: 🔒 while the window is shut (the control also carries class "lockdep")
+  G.lockMark = () => G.spaceOpen() ? '' : '🔒 ';
   document.addEventListener('visibilitychange', () => { if (document.hidden) G.spaceClose(); });
   // the phone's own fingerprint / face prompt (null: none on this phone; false: not given)
   const bioOk = async (what, pin) => {
@@ -588,7 +597,7 @@
   const pinWait = S => Math.max(0, (+S.pinLockUntil || 0) - Date.now());
   const askPin = (what, now) => new Promise(res => {
     const S = G.db().settings; let ok = false;
-    G.openSheet(`<h2>${now ? 'Your PIN, please' : 'Unlock'}</h2><p class="small">${now ? `${h(what)} needs the app PIN, typed now.` : `${h(what)} is in the locked space. Type the app PIN to open it for 5 minutes.`}</p>
+    G.openSheet(`<h2>${now ? 'Your PIN, please' : 'Unlock'}</h2><p class="small">${now ? `${h(what)} needs the app PIN, typed now.` : `${h(what)} is in the locked space. Type the app PIN to open it. ${SHARED}`}</p>
       <form id="spacePin" data-noask>${G.fld('App PIN', 'pin', '', 'password', 'inputmode="numeric" maxlength="6" required autocomplete="off"')}${G.formEnd('Unlock')}</form>`, async (fd, f) => {
       const w = pinWait(S); if (w) { G.warn(`Too many wrong PINs. Try again in ${w > 60000 ? Math.ceil(w / 60000) + ' min' : Math.ceil(w / 1000) + ' s'}.`); return false; }
       if (await G.checkPin(String(fd.get('pin') || ''), S.pinHash)) { S.pinFails = 0; S.pinLockUntil = 0; G.save(); ok = true; return; }
@@ -616,7 +625,7 @@
       if (S.pinHash) return (await askPin(what)) ? opened() : false;
       if (b === false && !canCode()) return false;
     }
-    if (canCode()) return (await G.freshCode(what, true)) ? opened() : false;
+    if (canCode()) return (await G.freshCode(what, true, SHARED)) ? opened() : false;
     G.warn(G.WEB ? `${what} is in the locked space, which opens with the code from your authenticator app: sign in with two-factor first.`
       : `${what} is in the locked space. Set an app PIN first (More → App lock): the locked space then opens with your fingerprint or face, or that PIN.`);
     return false;
@@ -633,7 +642,7 @@
     return false;
   };
   G.spaceCard = what => `<div class="card lock-card"><h3>🔒 ${h(what)} is locked</h3>
-    <p class="small muted">What can hurt the business most is behind a lock. It opens with ${G.WEB ? 'the code from your authenticator app' : 'your fingerprint or face, the app PIN, or the code from your authenticator app'} for 5 minutes, and shuts when you leave the app.</p>
+    <p class="small muted">What can hurt the business most is behind a lock. It opens with ${G.WEB ? 'the code from your authenticator app' : 'your fingerprint or face, the app PIN, or the code from your authenticator app'} for 5 minutes, and shuts when you leave the app. One unlock opens Business settings, Backup and Exports together.</p>
     <button class="btn block" data-act="spaceUnlock" data-what="${h(what)}">🔓 Unlock</button></div>`;
   G.act('spaceUnlock', async d => { if (await G.unlockSpace(d.what || 'This')) G.render(); });
 
@@ -759,7 +768,7 @@
         ${G.timerBar()}
         <div class="card"><span class="muted small">Hours this week</span><div class="big">${h(G.fmtHours(total))}</div>${G.role() === 'crew' ? '' : +S.labourRate ? `<div class="small muted">Labour cost ${G.money(total / 60 * S.labourRate)} at ${G.money(S.labourRate)}/h</div>` : '<div class="small muted">Set a labour cost per hour in Settings to see job costing.</div>'}</div>
         ${list.length ? `<div class="list">${list.map(t => { const j = G.get('jobs', t.jobId) || {}; return `<div class="row${t.edited ? ' edited' : ''}" data-act="editTime" data-id="${t.id}"><div class="avatar sm">⏱</div><div class="main"><b>${h(G.customer(j.customerId).name)}</b><small>${h(G.fmtDate(t.date))}${G.timeSpan(t) ? ' · ' + h(G.timeSpan(t)) : ''} · ${h(j.title || '')}${t.note ? ' · ' + h(t.note) : ''}${t.edited ? ' · <span class="edited-chip">' + h(G.timeEditedNote(t)) + '</span>' : ''}</small></div><span class="amt">${h(G.fmtHours(t.minutes))}</span></div>`; }).join('')}</div>` : G.empty('No time logged this week.')}
-        ${G.role() === 'crew' ? '' : '<button class="btn alt block" data-act="exportTime">Export all time (Excel)</button>'}`;
+        ${G.role() === 'crew' ? '' : `<button class="btn alt block lockdep" data-act="exportTime">${G.lockMark()}Export all time (Excel)</button>`}`;
     }
   };
   G.act('tsWeek', d => { const cur = G.state.filter.tsWeek || G.addDays(G.today(), -((G.dow(G.today()) + 6) % 7)); G.state.filter.tsWeek = G.addDays(cur, +d.val); G.render(); });

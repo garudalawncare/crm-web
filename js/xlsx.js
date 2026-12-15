@@ -113,7 +113,11 @@
   };
 
   // opts: { title, base, sheets: [{ name, title?, rows, filter?, money? }], from?, to?, filter? }
-  G.xlsxExport = function (opts) {
+  // Every spreadsheet leaves the app only through the locked space (owner's decision, 15 Dec: decision 4 revised — the
+  // whole books, a list's own export and a report's Excel alike). A single invoice, quote or statement PDF stays outside.
+  G.xlsxExport = async function (opts) {
+    const btn = opts.btn || G.fbLast();   // the button that asked: its "Downloaded ✓" is not lost to the unlock's Confirm (E1, 15 Dec)
+    if (!(await G.unlockSpace('Exporting a spreadsheet'))) return false;
     const S = G.db().settings, company = S.bizName || '';
     if (!company) G.warn('Tip: add your business name in Business settings so it prints on exports and invoices.');
     const per = G.periodOf(opts.sheets[0].rows, opts.from, opts.to);
@@ -130,6 +134,6 @@
     const safe = s => String(s || '').split(/[^\w]+/).map(w => w ? w[0].toUpperCase() + w.slice(1) : '').join('');
     const fname = `${company ? safe(company) + '_' : ''}${safe(opts.base || opts.title)}${per.from ? `_${per.from}_to_${per.to}` : ''}.xlsx`;
     G._lastXlsx = { name: fname, files };   // for tests
-    return G.saveFile(fname, b64(zip(files)), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', true, { sheets: opts.sheets, meta });
+    return G.saveFile(fname, b64(zip(files)), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', true, { sheets: opts.sheets, meta, btn: btn || undefined });
   };
 })(window.G);

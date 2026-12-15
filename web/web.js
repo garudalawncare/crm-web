@@ -232,7 +232,7 @@
   document.addEventListener('keydown', e => {
     if (e.ctrlKey || e.metaKey || e.altKey || G.webState() !== 'ready') return;
     const t = e.target, typing = t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable);
-    if (e.key === 'Escape' && G.sheetOpen()) { G.closeSheet(); return; }
+    if (e.key === 'Escape' && G.sheetOpen()) { G.closeSheetAsk(); return; }   // asks first when something was typed, like Cancel (E-day, 15 Dec)
     if (typing) return;
     if (e.key === '/') { e.preventDefault(); $('#searchBtn').click(); }
     else if (e.key === 'n' && !G.sheetOpen()) { e.preventDefault(); G.actions.quickCreate(); }

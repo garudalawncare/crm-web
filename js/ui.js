@@ -35,7 +35,8 @@
   // · a working state only where there is a real wait (sync, Optimize): the button says so and takes no second tap ('busy').
   // A state is kept by the button's key (data-fb, or data-act with its id, or its id) and put back after a redraw.
   const fbState = new Map();
-  const fbKeyOf = el => !el || !el.dataset ? '' : el.dataset.fb || (el.dataset.act ? el.dataset.act + ':' + (el.dataset.id || el.dataset.val || el.dataset.cid || '') : el.id ? '#' + el.id : '');
+  // data-do tells apart buttons that share an action (Export everything's five: E1, 15 Dec — "Downloaded ✓" went to the first)
+  const fbKeyOf = el => !el || !el.dataset ? '' : el.dataset.fb || (el.dataset.act ? el.dataset.act + ':' + (el.dataset.id || el.dataset.val || el.dataset.cid || el.dataset.do || '') : el.id ? '#' + el.id : '');
   const fbFind = key => key ? [...document.querySelectorAll('button, a.btn')].find(b => fbKeyOf(b) === key) || null : null;
   const fbWhy = el => { const n = el.nextElementSibling; return n && n.classList.contains('fb-why') ? n : null; };
   function fbPaint(el, st) {
@@ -82,15 +83,20 @@
   // Save is grey while nothing has changed; a save that went through turns it colour at the tap, then grey again (nothing
   // left to save) — itself the sign the save went through. Leaving the screen with changes not saved asks first.
   const keepSave = f => [...f.querySelectorAll('button')].filter(b => b.type !== 'button').pop();
+  // "Changed" means the form's values differ from when it was opened or last saved (E1, 15 Dec: a switch put back as it was
+  // still counted as a change, and the warning stayed). _dirty only says something was touched; formChanged compares.
+  G.formSnap = f => JSON.stringify([...f.querySelectorAll('input[name], select[name], textarea[name]')].map(el =>
+    [el.name, el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.type === 'file' ? (el.files ? el.files.length : 0) : el.multiple ? [...el.selectedOptions].map(o => o.value) : el.value]));
+  G.formChanged = f => !!(f && f._dirty && G.formSnap(f) !== f._snap);
   G.keepFormWire = root => root.querySelectorAll('form[data-keep]').forEach(f => {
-    f._dirty = false; const b = keepSave(f); if (!b) return;
+    f._dirty = false; f._snap = G.formSnap(f); const b = keepSave(f); if (!b) return;
     if (!b.dataset.fb) b.dataset.fb = 'save:' + (f.id || 'form');
     b.classList.add('clean');
-    const mark = e => { if (e && e.isTrusted === false && !e.detail) { /* a script's own event still counts */ } f._dirty = true; const b2 = keepSave(f); if (b2) b2.classList.remove('clean'); };
+    const mark = e => { if (e && e.isTrusted === false && !e.detail) { /* a script's own event still counts */ } f._dirty = true; const b2 = keepSave(f); if (b2) b2.classList.toggle('clean', !G.formChanged(f)); };
     f.addEventListener('input', mark); f.addEventListener('change', mark);
   });
-  G.saved = f => { if (!f) return; f._dirty = false; const b = keepSave(f); if (b) { b.classList.add('clean'); G.fb(b, 'ok'); } };
-  G.unsavedForm = () => [...document.querySelectorAll('#view form[data-keep]')].find(f => f._dirty) || null;
+  G.saved = f => { if (!f) return; f._dirty = false; f._snap = G.formSnap(f); const b = keepSave(f); if (b) { b.classList.add('clean'); G.fb(b, 'ok'); } };
+  G.unsavedForm = () => [...document.querySelectorAll('#view form[data-keep]')].find(G.formChanged) || null;
   // A tap anywhere but on the toast's own buttons also closes it (the tap still reaches what is under it).
   document.addEventListener('pointerdown', e => { const t = $('#toast'); if (t && !t.hidden && !(e.target.closest && e.target.closest('#toast .toast-btn'))) { t.hidden = true; clearTimeout(toastTimer); } }, true);
   function showToast(msg, actionLabel, fn, label2, fn2) {
@@ -155,7 +161,9 @@
     s.innerHTML = html; $('#sheetWrap').hidden = false; s.scrollTop = 0;
     document.body.classList.add('noscroll');
     const form = s.querySelector('form');
-    if (form && !form.hasAttribute('data-noask')) { const mark = () => { form._dirty = true; }; form.addEventListener('input', mark); form.addEventListener('change', mark); }
+    if (form && !form.hasAttribute('data-noask')) { const mark = () => { form._dirty = true; }; form.addEventListener('input', mark); form.addEventListener('change', mark);
+      // the values as the sheet opened (also those its own script fills in straight after)
+      form._snap = G.formSnap(form); setTimeout(() => { if (!form._dirty) form._snap = G.formSnap(form); }, 0); }
     if (form && onSubmit) {
       form.addEventListener('submit', async e => {
         e.preventDefault();
@@ -173,7 +181,7 @@
   // Closing by the person (Cancel, the dimmed area, Back) with changes typed asks first, in the sheet itself, in place of
   // its buttons: "Discard your changes?" Keep editing / Discard. Closing after a save never asks.
   G.closeSheetAsk = function () {
-    const f = $('#sheet form'); if (!f || !f._dirty) { G.closeSheet(); return true; }
+    const f = $('#sheet form'); if (!f || !G.formChanged(f)) { G.closeSheet(); return true; }
     const bar = f.querySelector('.sticky-actions'); if (!bar) { G.closeSheet(); return true; }
     if (f.querySelector('.discard-ask')) return false;
     const ask = document.createElement('div'); ask.className = 'actions sticky-actions discard-ask';
@@ -362,6 +370,27 @@
   };
   // The tax tick shows once a rate is set (or on a document that carries one); at 0% there is nothing to decide.
   G.taxShown = () => G.taxInUse() || +G._editTaxRate > 0;
+  // Price sense check (E2, owner 15 Dec): a negative price, or $10,000 or more on one line, is asked once — Save again keeps
+  // it as it is (a real credit line, a real big job). Never a block. Returns true when the save may go on.
+  G.PRICE_BIG = 10000;
+  G.priceCheck = (form, items) => {
+    const odd = (items || []).map((it, i) => ({ i, it, tot: (+it.qty || 0) * (+it.price || 0) })).filter(x => x.it.price !== '' && ((+x.it.price || 0) < 0 || Math.abs(x.tot) >= G.PRICE_BIG));
+    if (!odd.length) return true;
+    const sig = JSON.stringify(odd.map(x => [x.i, x.it.price, x.it.qty]));
+    if (form._priceOk === sig) return true;
+    form._priceOk = sig;
+    const say = x => `${x.it.desc || 'Line ' + (x.i + 1)}: ${(+x.it.price || 0) < 0 ? `a negative price (${G.money(x.it.price)}) lowers the total — a discount or a credit may be meant` : `${G.money(x.tot)} on one line`}`;
+    G.warn(`Check before saving: ${odd.map(say).join('; ')}. Save again to keep it as it is.`);
+    return false;
+  };
+  // A payment dated after today (replay Day 19, owner 15 Dec): money is recorded on the day it is received, so a later date is
+  // asked once — Save again keeps it. Returns true when the save may go on.
+  G.futurePayOk = (form, date) => {
+    if (!date || date <= G.today() || form._futOk === date) return true;
+    form._futOk = date;
+    G.warn(`This payment is dated ${G.fmtDate(date)}, later than today. Payments are recorded on the day they are received. Save again to keep this date.`);
+    return false;
+  };
   G.readItems = (sheet, loose) => [...sheet.querySelectorAll('.li-row')].map(r => {
     let kept = {}; try { kept = r.dataset.keep ? JSON.parse(r.dataset.keep) : {}; } catch (e) { kept = {}; }
     const it = Object.assign(kept, {

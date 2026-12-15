@@ -176,6 +176,7 @@
       ${G.formEnd('Save quote')}</form>`, (fd, form) => {
       if (!fd.get('customerId')) { G.warn('Choose a customer'); return false; }
       const items = G.readItems(form); if (!items.length) { G.warn('Add at least one item'); return false; }
+      if (!G.priceCheck(form, items)) return false;
       if (G.itemsProblem(items)) { G.warn(G.itemsProblem(items)); return false; }
       const dep = fd.get('depType') !== 'none' && +fd.get('depValue') ? { type: fd.get('depType'), value: +fd.get('depValue') } : null;
       // N9: an approved quote whose terms change goes back to "needs approval"; the approved version is kept.
@@ -195,7 +196,18 @@
   G.act('newQuote', d => G.needCustomer() && G.quoteForm(null, { customerId: d.cid || '' }));
   G.act('editQuote', d => G.quoteForm(G.get('quotes', d.id)));
   // A quote gets its number when it first leaves the phone (build 3).
-  G.act('quoteStatus', d => { const q = G.get('quotes', d.id); q.status = d.val; if (d.val !== 'draft') G.issueNumber(q, 'quotes'); if (d.val === 'sent') q.sentAt = G.today();
+  // An expired quote (its "valid until" passed) is never sent or approved by accident (E2, owner 15 Dec): it asks first —
+  // Extend (a new "valid until", the business's usual length from today) or Go ahead as it is. Never blocks.
+  G.expiredAsk = q => new Promise(res => {
+    if (!q || G.quoteStatus(q) !== 'expired') { res(true); return; }
+    const S = G.db().settings, ext = G.addDays(G.today(), +S.quoteValidDays || 30); let out = false;
+    G.openSheet(`<h2>This quote expired on ${h(G.fmtDateY(q.validUntil))}</h2><p class="small">Its prices were promised until then. Extend it to ${h(G.fmtDateY(ext))}, or go ahead as it is.</p>
+      <div class="actions"><button class="btn alt" data-act="close">Cancel</button><button class="btn alt" id="qxGo">Go ahead as it is</button><button class="btn" id="qxExt">Extend to ${h(G.fmtShort(ext))}</button></div>`);
+    G.$('#qxGo').onclick = () => { out = true; G.closeSheet(); };
+    G.$('#qxExt').onclick = () => { q.validUntil = ext; G.save(); out = true; G.closeSheet(); };
+    G.sheetGone(() => res(out));
+  });
+  G.act('quoteStatus', async d => { const q = G.get('quotes', d.id); if ((d.val === 'sent' || d.val === 'approved') && !(await G.expiredAsk(q))) return; q.status = d.val; if (d.val !== 'draft') G.issueNumber(q, 'quotes'); if (d.val === 'sent') q.sentAt = G.today();
     if (q.leadId && d.val === 'sent' && G.leadQuoteSent) G.leadQuoteSent(q); if (q.leadId && d.val === 'declined' && G.leadQuoteDeclined) G.leadQuoteDeclined(q);   // leads: the lead follows its quote
     G.save(); G.render(); });
   G.act('quotePdf', async d => { const q = G.get('quotes', d.id); if (!q.num) { G.issueNumber(q, 'quotes'); G.save(); }
@@ -215,7 +227,8 @@
     G.invoiceForm(null, { customerId: q.customerId, items: acceptedItems(q), discount: q.discount, discountPct: q.discountPct, notes: q.notes, quoteId: q.id });
   });
   // Approve: if the quote has optional add-ons, ask which ones the customer accepted.
-  G.act('approveQuote', d => {
+  G.act('approveQuote', async d => {
+    if (!(await G.expiredAsk(G.get('quotes', d.id)))) return;
     const q = G.get('quotes', d.id), opts = q.items.map((it, n) => [it, n]).filter(([it]) => it.optional);
     if (!opts.length) { q.status = 'approved'; G.issueNumber(q, 'quotes'); q.approvedAt = G.today(); q.approvedBy = G.userId(); G.save(); G.render(); if (q.leadId && G.leadQuoteApproved) G.leadQuoteApproved(q); return; }
     G.openSheet(`<h2>Which optional items did the customer accept?</h2><form>
@@ -234,7 +247,8 @@
       ${G.fld('Amount *', 'amount', due.toFixed(2), 'number', 'step="0.01" min="0.01" required inputmode="decimal"')}
       ${G.methodChips('e-Transfer')}${G.fld('Date', 'date', G.today(), 'date')}${G.fld('Reference', 'ref', '')}
       <p class="small muted">Kept as credit for ${h(G.customer(q.customerId).name)} and taken off their invoice automatically.</p>
-      ${G.formEnd('Save deposit')}</form>`, fd => {
+      ${G.formEnd('Save deposit')}</form>`, (fd, form) => {
+      if (!G.futurePayOk(form, fd.get('date'))) return false;
       G.issueNumber(q, 'quotes');   // the customer has the quote: it is issued
       G.add('payments', { customerId: q.customerId, invoiceId: '', quoteId: q.id, date: fd.get('date') || G.today(), amount: r2(fd.get('amount')), method: fd.get('method'), ref: fd.get('ref').trim(), note: `Deposit for ${G.docRef(q, 'quote')}` });
       G.save(); G.render(); G.toast('Deposit recorded ✓');
@@ -246,14 +260,15 @@
     r = r || { freq: 'none', every: 1, days: [], start: G.today(), end: '', time: '' };
     const days = r.days && r.days.length ? r.days : [G.dow(r.start || G.today())];
     return `<div class="rule-box">
-      <div class="seg" id="freqSeg">${[['none', 'One-time'], ['weekly', 'Weekly'], ['monthly', 'Monthly'], ['daily', 'Daily']].map(([k, t]) => `<button type="button" data-freq="${k}" class="${r.freq === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+      <div class="seg many" id="freqSeg">${[['none', 'One-time'], ['weekly', 'Weekly'], ['monthly', 'Monthly'], ['daily', 'Daily']].map(([k, t]) => `<button type="button" data-freq="${k}" class="${r.freq === k ? 'on' : ''}">${t}</button>`).join('')}</div>
       <input type="hidden" name="freq" value="${h(r.freq)}">
       <div class="grid2">${G.fld('Start date', 'start', r.start, 'date', 'required')}${G.timeFld('Time (optional)', 'time', r.time)}</div>
       <div class="rec-only">
         <label class="fld"><span>Repeat every</span><div class="every-row"><input name="every" type="number" min="1" max="52" value="${h(r.every || 1)}"> <span id="everyUnit">week(s)</span></div></label>
-        <div class="fld wk-only"><span>On</span><div class="daypick">${G.WEEKDAYS.map((w, i) => `<label><input type="checkbox" name="days" value="${i}" ${days.includes(i) ? 'checked' : ''}><span>${w.slice(0, 2)}</span></label>`).join('')}</div></div>
+        <div class="fld wk-only"><span>On</span><div class="daypick">${G.WEEKDAYS.map((w, i) => `<label><input type="checkbox" name="days" value="${i}" ${days.includes(i) ? 'checked' : ''}><span>${w.slice(0, 2)}</span></label>`).join('')}</div><p class="small day-note" id="dayNote" hidden>At least one day. Tick another day first, then untick this one.</p></div>
         ${G.sel('Ends', 'endMode', r.end ? 'date' : 'never', [['never', 'Never (keeps scheduling 90 days ahead)'], ['date', 'On a date']])}
         <div class="end-only">${G.fld('Last day', 'end', r.end || G.defaultEnd(r.start || G.today()), 'date')}</div>
+        <p class="small rule-says" id="ruleSays"></p>
       </div></div>`;
   };
   G.wireRule = function (root) {
@@ -274,7 +289,24 @@
       const boxes = [...root.querySelectorAll('[name=days]')];
       if (boxes.filter(b => b.checked).length <= 1) boxes.forEach(b => { b.checked = +b.value === G.dow(start.value); });
     });
-    sync();
+    // Several days together (Mon + Thu); the last day ticked cannot be unticked — the job always says which days it runs on
+    // (replay Day 18, owner 15 Dec: unticking the only day looked dead, and Save quietly went back to the start's day).
+    const boxes = [...root.querySelectorAll('[name=days]')], note = root.querySelector('#dayNote'); let noteT = null;
+    boxes.forEach(b => b.addEventListener('change', () => {
+      if (!b.checked && !boxes.some(x => x.checked)) { b.checked = true; if (note) { note.hidden = false; clearTimeout(noteT); noteT = setTimeout(() => { note.hidden = true; }, 4000); } }
+      says(); }));
+    // What the job will do, in words, always on screen: "Every Mon and Thu · first visit Thu, Dec 17"
+    const says = () => { const el = root.querySelector('#ruleSays'); if (!el) return;
+      const fv = f.value; if (fv === 'none' || !start.value) { el.textContent = ''; return; }
+      const n = Math.max(1, +root.querySelector('[name=every]').value || 1), ds = boxes.filter(x => x.checked).map(x => +x.value).sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7));
+      const list = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
+      const rule = { freq: fv, every: n, days: fv === 'weekly' ? ds : [], start: start.value, end: mode.value === 'date' ? (root.querySelector('[name=end]') || {}).value || '' : '' };
+      const first = G.slotsBetween(rule, G.addDays(start.value, -1), G.addDays(start.value, 7 * n + 40))[0];
+      const what = fv === 'weekly' ? `${n === 1 ? 'Every' : `Every ${n} weeks on`} ${list(ds.map(d => G.WEEKDAYS[d]))}` : G.ruleText(rule).replace(/ until .*/, '');
+      el.textContent = what + (first ? ` · first visit ${G.dayLabel(first).replace(/^Today · /, 'today, ')}` : ''); };
+    root.querySelectorAll('[name=every], [name=start], [name=end], [name=endMode]').forEach(x => { x.addEventListener('input', says); x.addEventListener('change', says); });
+    seg.querySelectorAll('button').forEach(b => b.addEventListener('click', says));
+    sync(); says();
   };
   // Item 16 (7 Dec): the default last day is Nov 30 of the start's year, or of the next year once that is past.
   G.defaultEnd = start => { const y = String(start || G.today()).slice(0, 4), e = y + '-11-30'; return e >= (start || G.today()) ? e : (+y + 1) + '-11-30'; };
@@ -371,11 +403,12 @@
       <p class="small muted" id="billHint"></p>
       <div class="grid2">${G.sel('Priority', 'priority', j.priority || 'normal', [['normal', 'Normal'], ['high', '⚑ High']])}<div></div></div>
       ${G.area('Checklist for each visit (one per line)', 'checklist', (j.checklist || []).join('\n'), 'placeholder="Mow front\nTrim edges\nBlow driveway"')}
-      ${G.area('Job instructions (gate code, where to park…)', 'notes', j.notes)}
+      ${G.area('Job instructions (gate code, where to park…)', 'notes', j.notes)}${G.crewSees()}
       ${G.customFieldsHtml('job', j)}
       ${G.formEnd(isNew ? 'Save & schedule' : 'Save job')}</form>`, (fd, form) => {
       if (!fd.get('customerId')) { G.warn('Choose a customer'); return false; }
       const items = G.readItems(form); if (!items.length && fd.get('billing') !== 'none') { G.warn('Add at least one service'); return false; }
+      if (!G.priceCheck(form, items)) return false;
       if (G.itemsProblem(items)) { G.warn(G.itemsProblem(items)); return false; }
       if (isNew && fd.get('freq') === 'weekly' && !fd.getAll('days').length) { G.warn('Pick at least one weekday'); return false; }
       if (isNew && G.ruleProblem(G.readRule(fd))) { G.warn(G.ruleProblem(G.readRule(fd))); return false; }
@@ -570,9 +603,23 @@
   G.readyVisitCount = cid => { const jobs = G.all('jobs').filter(j => j.customerId === cid && G.jobReadyToInvoice(j)); return jobs.length ? G.buildInvoiceFromJobs(cid, jobs).visitIds.length : 0; };
   // N17 (owner, 24 Nov): a visit dated after today cannot be done — reschedule it to today first.
   const notYet = v => v && v.status === 'scheduled' && v.date > G.today();
-  G.act('futureVisit', d => { const v = G.get('visits', d.id); if (v) G.warn(`This visit is for ${G.fmtDateY(v.date)}. To do it early, reschedule it to today first.`); });
+  // Under a job's and a visit's notes (owner, 16 Dec, before V1): crew phones receive these notes (migration 013's crew_trim:
+  // a job's notes, a visit's notes), so the office and the owner are told before typing. A customer's own notes never reach
+  // crew. Not shown on a crew phone (it is their own screen).
+  G.crewSees = () => G.crewMode && G.crewMode() ? '' : '<p class="small muted crew-sees">👷 Crew see this on their phones. Keep private remarks in the customer’s notes — crew never see those.</p>';
+  // A visit for a later day is done on the day it is done (owner, 15 Dec): Clock in and Complete on it offer "Do it today?",
+  // which moves it to today first — never a completion or a clock dated before its day. A crew phone cannot move a visit
+  // (its changes are the visit's status, notes, checks and photos): it says so instead.
+  G.doToday = async v => {
+    if (!notYet(v)) return true;
+    if (G.role() === 'crew') { G.warn(`This visit is for ${G.fmtDateY(v.date)}. To do it today, ask the office to move it to today.`); return false; }
+    if (!(await G.confirm(`This visit is on ${G.fmtDateY(v.date)}. Do it today?`, 'Do it today', false))) return false;
+    v.moved = true; if (!v.slot) v.slot = v.date; v.date = G.today(); G.save();
+    return true;
+  };
+  G.act('futureVisit', async d => { const v = G.get('visits', d.id); if (v && await G.doToday(v)) G.render(); });
   G.completeVisit = function (v) {
-    if (notYet(v)) { G.actions.futureVisit({ id: v.id }); return false; }
+    if (notYet(v)) { G.doToday(v).then(ok => { if (ok) G.completeVisit(v); }); return false; }
     const j = G.get('jobs', v.jobId) || { items: [], rule: {} };
     const t = G.timerFor(v), mins = t ? G.stopTimer() : 0;
     v.status = 'done'; v.completedAt = G.today(); v.doneAt = Date.now();
@@ -603,7 +650,7 @@
   G.act('openVisit', d => { location.hash = '#/visit/' + d.id; });
   G.act('addVisit', d => {
     const j = G.get('jobs', d.id);
-    G.openSheet(`<h2>Add a one-off visit</h2><form><div class="grid2">${G.fld('Date', 'date', G.today(), 'date', 'required')}${G.timeFld('Time (optional)', 'time', (j.rule && j.rule.time) || '')}</div>${G.area('Notes', 'notes', '')}${G.formEnd('Add')}</form>`, fd => {
+    G.openSheet(`<h2>Add a one-off visit</h2><form><div class="grid2">${G.fld('Date', 'date', G.today(), 'date', 'required')}${G.timeFld('Time (optional)', 'time', (j.rule && j.rule.time) || '')}</div>${G.area('Notes', 'notes', '')}${G.crewSees()}${G.formEnd('Add')}</form>`, fd => {
       G.add('visits', { jobId: j.id, date: fd.get('date'), slot: fd.get('date'), moved: true, time: fd.get('time'), status: 'scheduled', notes: fd.get('notes').trim(), invoiceId: '', photos: [], checks: [] });
       if (j.status !== 'active') j.status = 'active';
       G.save(); G.render();
@@ -704,12 +751,12 @@
 
         <p class="center"><a href="#" class="small red-t" data-act="deleteVisit" data-id="${id}">Delete this visit</a></p>
         <div class="bottom-bar">${v.status === 'scheduled'
-          ? `<button class="btn alt" data-act="skipVisit" data-id="${id}">Skip</button>${v.date > G.today() ? `<button class="btn" data-act="reschedule" data-id="${id}">Reschedule to do it early</button>` : `<button class="btn" data-act="completeVisit" data-id="${id}">Complete</button>`}`
+          ? `<button class="btn alt" data-act="skipVisit" data-id="${id}">Skip</button>${v.date > G.today() ? `<button class="btn alt" data-act="reschedule" data-id="${id}">Reschedule</button>` : ''}<button class="btn" data-act="completeVisit" data-id="${id}">Complete</button>`
           : v.invoiceId ? `<a class="btn alt" href="#/invoice/${v.invoiceId}">Open invoice</a>`
           : `<button class="btn quiet" data-act="uncompleteVisit" data-id="${id}">Reopen</button>${v.status === 'done' && G.jobReadyToInvoice(j) ? (n => `<button class="btn gold" data-act="invoiceCustomer" data-cid="${c.id}">Create invoice${n > 1 ? ` · ${G.nOf(n, 'visit', 'visits')}` : ''}</button>`)(G.readyVisitCount(c.id)) : ''}`}</div>`;
     }
   };
-  G.act('clockIn', d => { const v = G.get('visits', d.id); G.startTimer(v); G.arrivalSeen(); G.render(); G.toast('Clocked in ⏱'); G.learnGps(v); });
+  G.act('clockIn', async d => { const v = G.get('visits', d.id); if (!v || !(await G.doToday(v))) return; G.startTimer(v); G.arrivalSeen(); G.render(); G.toast('Clocked in ⏱'); G.learnGps(v); });
   G.act('clockOut', () => { const m = G.stopTimer(); G.arrivalSeen(); G.render(); G.toast(`Clocked out · ${G.fmtHours(m)} logged`); });
   G.act('skipVisit', d => { const v = G.get('visits', d.id); G.undoable('Visit skipped', () => { v.status = 'skipped'; v.skippedAt = Date.now(); if (G.timerFor(v)) G.db().settings.timer = null; }); });
   G.act('deleteVisit', d => {
@@ -722,7 +769,7 @@
   G.act('visitPhoto', async d => { const v = G.get('visits', d.id), pid = await G.takePhoto(); if (pid) { v.photos = (v.photos || []).concat({ id: pid, tag: d.tag }); G.save(); G.render(); } });
   G.act('visitNote', d => {
     const v = G.get('visits', d.id);
-    G.openSheet(`<h2>Visit note</h2><form>${G.area('Note', 'notes', v.notes, 'placeholder="e.g. back gate locked, skipped backyard"')}${G.formEnd('Save')}</form>`, fd => { v.notes = fd.get('notes').trim(); G.save(); G.render(); });
+    G.openSheet(`<h2>Visit note</h2><form>${G.area('Note', 'notes', v.notes, 'placeholder="e.g. back gate locked, skipped backyard"')}${G.crewSees()}${G.formEnd('Save')}</form>`, fd => { v.notes = fd.get('notes').trim(); G.save(); G.render(); });
   });
   // Reschedule: move by any number of days with the ◀ ▶ stepper (or pick a date), and for recurring
   // jobs choose "only this visit" or "this and all following visits".

@@ -54,11 +54,14 @@
       const todays = G.visitsOn(t), done = todays.filter(v => v.status === 'done').length;
       const skipped = todays.filter(v => v.status === 'skipped').length, left = todays.length - done - skipped;
       const worth = G.r2(todays.reduce((s, v) => s + (v.status === 'skipped' ? 0 : G.visitValue(v)), 0));
-      const spent = G.r2(G.all('expenses').filter(e => (e.date || '').startsWith(month)).reduce((s, e) => s + (+e.amount || 0), 0));
+      // This month runs to today (E1, 15 Dec: a figure dated later this month counted already); what is dated later is said apart
+      const soFar = d => String(d || '').startsWith(month) && String(d) <= t, later = d => String(d || '').startsWith(month) && String(d) > t;
+      const spent = G.r2(G.all('expenses').filter(e => soFar(e.date)).reduce((s, e) => s + (+e.amount || 0), 0));
       const open = G.all('invoices').filter(G.isOpenInv), overdue = open.filter(i => G.invStatus(i) === 'overdue');
-      const pays = G.moneyIn().filter(p => (p.date || '').startsWith(month));
+      const pays = G.moneyIn().filter(p => soFar(p.date));
       const collected = pays.reduce((s, p) => s + (+p.amount || 0), 0);
-      const revenue = G.all('invoices').filter(i => G.isSale(i) && (i.issued || '').startsWith(month)).reduce((s, i) => s + G.calcDoc(i).total, 0);
+      const revenue = G.all('invoices').filter(i => G.isSale(i) && soFar(i.issued)).reduce((s, i) => s + G.calcDoc(i).total, 0);
+      const laterSum = G.r2(G.all('invoices').filter(i => G.isSale(i) && later(i.issued)).reduce((s, i) => s + G.calcDoc(i).total, 0));
       const unb = G.unbilled(), owing = G.owingRows(3), unbSum = unb.reduce((s, r) => s + r.total, 0);
       const next = todays.find(v => v.status === 'scheduled');
       // Week strip: Mon–Sun with the number of visits each day; tap a day to open it in the schedule.
@@ -96,7 +99,7 @@
           <a class="stat" href="#/reports/invoices" data-set-filter="rep:this_month"><b>${money(revenue)}</b><span>Invoiced</span></a>
           <a class="stat" href="#/payments" data-set-filter="payMonth:${month}"><b>${money(collected)}</b><span>Cash received (credit included)</span></a>
           <a class="stat" href="#/expenses" data-set-filter="expMonth:${month}"><b>${money(spent)}</b><span>Expenses</span></a>
-          <a class="stat ${overdue.length ? 'warn' : ''}" href="#/owing"><b>${money(overdue.reduce((s, i) => s + G.balanceOf(i), 0))}</b><span>Overdue · ${overdue.length} invoice${overdue.length === 1 ? '' : 's'}</span></a></div>`}`;
+          <a class="stat ${overdue.length ? 'warn' : ''}" href="#/owing"><b>${money(overdue.reduce((s, i) => s + G.balanceOf(i), 0))}</b><span>Overdue · ${overdue.length} invoice${overdue.length === 1 ? '' : 's'}</span></a></div>${laterSum ? `<p class="small muted pad-l" id="monthLater">+${money(laterSum)} invoiced with a later date this month (not counted yet)</p>` : ''}`}`;
     }
   };
   function greeting() { const H = new Date().getHours(); return H < 12 ? 'Good morning' : H < 17 ? 'Good afternoon' : 'Good evening'; }
@@ -211,7 +214,7 @@
         const rf = G.refundsOn(id);
         return `<div class="small muted pad-l">Covered by: ${[pd ? 'payments ' + money(pd) + (rf ? ' − refund ' + money(rf) : '') : '', cr ? 'credit ' + money(cr) : ''].filter(Boolean).join(' + ')}${bal > 0 ? ' · still owing ' + money(bal) : ''}</div>
         ${G.all('refunds').filter(x => x.invoiceId === id).map(x => `<div class="small pad-l">↩ ${money(x.amount)} refunded ${h(G.fmtDateY(x.date))} · ${h(x.method)}${x.note ? ' · ' + h(x.note) : ''}</div>`).join('')}
-        <div class="list">${pays.slice().sort((a, b) => a.date.localeCompare(b.date) || (a.createdAt || 0) - (b.createdAt || 0)).map(p => `<div class="row"><div class="avatar sm">${fromCredit(p) ? '💳' : '💵'}</div><div class="main"><b>${money(p.amount)} · ${fromCredit(p) ? 'from credit' : 'payment'}</b><small>${fromCredit(p) ? 'credit received ' : ''}${h(G.fmtDateY(p.date))}${fromCredit(p) && (p.appliedAt || (p.note === 'From credit' && p.createdAt)) ? ' · applied ' + h(G.fmtDateY(new Date(p.appliedAt || p.createdAt).toISOString().slice(0, 10))) : ''} · ${h(p.method)}${p.ref ? ' · ' + h(p.ref) : ''}${p.note && !fromCredit(p) ? ' · ' + h(p.note) : ''}</small></div><button class="btn red sm" data-act="delPay" data-id="${p.id}">✕</button></div>`).join('')}</div>`; })() : G.empty('No payments yet.')}
+        <div class="list">${pays.slice().sort((a, b) => a.date.localeCompare(b.date) || (a.createdAt || 0) - (b.createdAt || 0)).map(p => `<div class="row pay-row" data-act="payOpen" data-id="${h(p.paymentId)}" role="button" tabindex="0"><div class="avatar sm">${fromCredit(p) ? '💳' : '💵'}</div><div class="main"><b>${money(p.amount)} · ${fromCredit(p) ? 'from credit' : 'payment'}</b><small>${fromCredit(p) ? 'credit received ' : ''}${h(G.fmtDateY(p.date))}${fromCredit(p) && (p.appliedAt || (p.note === 'From credit' && p.createdAt)) ? ' · applied ' + h(G.fmtDateY(new Date(p.appliedAt || p.createdAt).toISOString().slice(0, 10))) : ''} · ${h(p.method)}${p.ref ? ' · ' + h(p.ref) : ''}${p.note && !fromCredit(p) ? ' · ' + h(p.note) : ''}</small></div><button class="btn red sm" data-act="delPay" data-id="${p.id}">✕</button></div>`).join('')}</div>`; })() : G.empty('No payments yet.')}
       ${(inv.revisions || []).length ? `<div class="section-h"><h2>Earlier versions (${inv.revisions.length})</h2></div><div class="list" id="invHistory">${inv.revisions.slice().reverse().map(r => G.revisionRow(r)).join('')}</div>` : ''}
       ${jobs.length ? `<div class="section-h"><h2>Linked jobs</h2></div>${G.jobRows(jobs)}` : ''}
       ${visits.length ? `<div class="section-h"><h2>Visits billed (${visits.length})</h2></div>${G.visitRows(visits.sort((a, b) => a.date.localeCompare(b.date)), { date: true })}` : ''}`;
@@ -254,6 +257,7 @@
       if (!cid) { G.warn('Choose a customer'); return false; }
       const before = isNew ? null : JSON.parse(JSON.stringify(inv));   // to tell a revision of a sent invoice (G.reviseIfSent)
       const items = G.readItems(form); if (!items.length) { G.warn('Add at least one item'); return false; }
+      if (!G.priceCheck(form, items)) return false;
       if (G.itemsProblem(items)) { G.warn(G.itemsProblem(items)); return false; }
       const issued = fd.get('issued') || G.today(), pt = fd.get('payTerm');
       // The due date is worked out again only when the issue date or the terms were changed here (the owner's decision of
@@ -305,12 +309,13 @@
   G.act('invPay', d => {
     const inv = G.get('invoices', d.id), bal = G.balanceOf(inv);
     G.openSheet(`<h2>Record payment — ${G.docNo(inv)}</h2><form>
-      ${G.fld('Amount *', 'amount', bal.toFixed(2), 'number', 'step="0.01" min="0.01" required inputmode="decimal"')}
-      ${G.methodChips()}
-      ${G.fld('Date', 'date', G.today(), 'date')}
-      ${G.fld('Reference (e-Transfer ref, cheque #)', 'ref', '')}
+      ${G.fld('Amount *', 'amount', d.amount || bal.toFixed(2), 'number', 'step="0.01" min="0.01" required inputmode="decimal"')}
+      ${G.methodChips(d.method)}
+      ${G.fld('Date', 'date', d.date || G.today(), 'date')}
+      ${G.fld('Reference (e-Transfer ref, cheque #)', 'ref', d.ref || '')}
       <p class="small muted">Paying more than the balance keeps the extra as credit for the next invoice.</p>
-      ${G.formEnd('Save payment')}</form>`, fd => {
+      ${G.formEnd('Save payment')}</form>`, (fd, form) => {
+      if (!G.futurePayOk(form, fd.get('date'))) return false;
       const extra = G.payInvoice(inv, +fd.get('amount'), fd.get('date') || G.today(), fd.get('method'), fd.get('ref').trim());
       G.save(); G.render();
       const rv = G.invStatus(inv) === 'paid' && G.reviewSms(inv.customerId);
@@ -351,8 +356,10 @@
       ${p.voided ? `<p class="note">Void${p.voided.why ? ': ' + h(p.voided.why) : ''}. It is in Deleted items.</p>` : `
       ${used.length ? `<div class="section-h"><h2>Used on</h2></div><div class="list">${used.map(line).join('')}</div>` : ''}
       ${left > 0.004 ? `<p class="small" id="payLeft"><b>${money(left)}</b> ${q ? `held as the deposit for quote ${h(G.docNo(q))}` : 'is customer credit'}</p>` : ''}
+      <div class="actions mt"><button type="button" class="btn alt" data-act="payEdit" data-id="${p.id}">✏️ Edit date, method or note</button>
+        <button type="button" class="btn alt" data-act="payAmount" data-id="${p.id}">Change amount</button></div>
       <button type="button" class="btn red block mt" id="payVoid">Void this payment (entered by mistake)</button>
-      <p class="small muted">It is kept in Deleted items and can be put back.</p>`}
+      <p class="small muted">It is kept in Deleted items and can be put back. Changing the amount voids it and records it again.</p>`}
       <button type="button" class="btn alt block" data-act="close">Close</button>`);
     const b = document.getElementById('payVoid'); if (!b) return;
     b.onclick = () => { G.closeSheet();
@@ -362,6 +369,36 @@
         : `Void this ${money(p.amount)} payment? The ${money(left)} ${q ? 'deposit' : 'credit'} goes with it.` }); };
   });
   G.act('payGo', d => { G.closeSheet(); G.go(d.href); });
+  // Edit a payment (replay Day 18, owner 15 Dec): its date, method and reference/note change in place — they move no money.
+  G.act('payEdit', d => {
+    const p = G.get('payments', d.id); if (!p || p.voided) return;
+    G.openSheet(`<h2>Edit payment ${money(p.amount)}</h2><p class="small muted">The amount is changed with “Change amount” (it voids this payment and records it again).</p><form>
+      ${G.fld('Date', 'date', p.date || G.today(), 'date', 'required')}
+      ${G.methodChips(p.method)}
+      ${G.fld('Reference (e-Transfer ref, cheque #)', 'ref', p.ref || '')}
+      ${G.fld('Note', 'note', p.note || '')}
+      ${G.formEnd('Save')}</form>`, (fd, form) => {
+      if (fd.get('date') !== p.date && !G.futurePayOk(form, fd.get('date'))) return false;   // asked only when the date is changed
+      const was = { date: p.date, method: p.method, ref: p.ref || '', note: p.note || '' };
+      const now = { date: fd.get('date') || p.date, method: fd.get('method') || p.method, ref: String(fd.get('ref') || '').trim(), note: String(fd.get('note') || '').trim() };
+      if (JSON.stringify(was) === JSON.stringify(now)) return;
+      Object.assign(p, now); G.save(); G.render(); G.toast('Payment updated');
+    });
+  });
+  // Change a payment's amount: one step — the payment is voided (kept in Deleted items, as the ✕ does), and the payment
+  // form opens filled in with its date, method and reference, on the invoice it paid (or for the customer), the amount to
+  // correct. Allocations and credit are never edited in place (replay Day 18: 70 → 75).
+  G.act('payAmount', async d => {
+    const p = G.get('payments', d.id); if (!p || p.voided) return;
+    const used = G.allocsOf(p.id).filter(a => !a.reverses && G.allocNet(a) > 0.004), invs = used.map(a => G.get('invoices', a.invoiceId)).filter(Boolean);
+    G.closeSheet();
+    const ok = await G.undoable('', () => G.voidPayment(p, 'amount changed'), { yes: 'Void and record again', danger: false,
+      ask: `Change the ${money(p.amount)} payment? It is voided (kept in Deleted items)${invs.length ? `; ${invs.map(i => G.docNo(i)).join(', ')} will owe again until the new amount is recorded` : ''}. Then type the right amount.` });
+    if (!ok) return;
+    const fill = { amount: p.amount.toFixed(2), method: p.method, date: p.date, ref: p.ref || '' };
+    if (invs.length === 1 && G.isOpenInv(invs[0])) G.actions.invPay(Object.assign({ id: invs[0].id }, fill));
+    else G.actions.custPayment(Object.assign({ id: p.customerId }, fill));
+  });
   G.act('invMenu', d => {
     const inv = G.get('invoices', d.id);
     const row = (id, icon, t, s, cls = '') => `<div class="row" id="${id}"><div class="avatar sm">${icon}</div><div class="main"><b class="${cls}">${t}</b>${s ? `<small>${s}</small>` : ''}</div></div>`;
@@ -454,7 +491,7 @@
         <div class="card"><span class="muted small">Cash received (credit included)</span><div class="big">${money(list.reduce((s, p) => s + p.amount, 0))}</div>
         <div class="small muted">${Object.entries(byMethod).map(([k, v]) => `${h(k)} ${money(v)}`).join(' · ') || 'No payments'}</div></div>
         ${list.length ? G.paymentRows(list) : G.empty('No payments.')}
-        <button class="btn alt block" data-act="exportPayments">Export payments (Excel)</button>`;
+        <button class="btn alt block lockdep" data-act="exportPayments">${G.lockMark()}Export payments (Excel)</button>`;
     }
   };
   function monthPicker(key, m) {
