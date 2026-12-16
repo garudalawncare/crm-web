@@ -412,6 +412,20 @@
       if (G.itemsProblem(items)) { G.warn(G.itemsProblem(items)); return false; }
       if (isNew && fd.get('freq') === 'weekly' && !fd.getAll('days').length) { G.warn('Pick at least one weekday'); return false; }
       if (isNew && G.ruleProblem(G.readRule(fd))) { G.warn(G.ruleProblem(G.readRule(fd))); return false; }
+      // A new job whose (first) visit lands on a day its customer already has a visit (replay Day 22, owner 16 Dec): asked in
+      // the form, before anything is saved. A one-off: Add to that visit (its lines become extra charges there, no new job),
+      // Create a separate visit, or Cancel (back to the form). A repeating job: Create or Cancel. No clash: saved as before.
+      if (isNew && form._sameDay !== 'ok') {
+        const rule = G.readRule(fd), cid = fd.get('customerId'), oneOff = rule.freq === 'none';
+        const first = oneOff ? rule.start : (G.slotsBetween(rule, G.addDays(rule.start, -1), G.addDays(rule.start, 400))[0] || '');
+        const jobOf = v => G.get('jobs', v.jobId) || {};
+        const there = !first ? [] : G.all('visits').filter(v => v.date === first && v.status !== 'skipped' && jobOf(v).customerId === cid && jobOf(v).status !== 'cancelled')
+          .sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+        if (there.length) {
+          const v0 = there[0], can = oneOff && !j.quoteId && !j.leadId && v0.status === 'scheduled' && !v0.invoiceId && !(+fd.get('discount') || +fd.get('discountPct'));
+          G.sameDayAsk(form, v0, first, can); return false;
+        }
+      }
       Object.assign(j, {
         customerId: fd.get('customerId'), propertyId: fd.get('propertyId'), billing: fd.get('billing'), items, discount: +fd.get('discount') || 0, discountPct: +fd.get('discountPct') || 0,
         title: fd.get('title').trim() || (items[0] || {}).desc || 'Job', notes: fd.get('notes').trim(), priority: fd.get('priority'),
@@ -777,6 +791,26 @@
   // jobs choose "only this visit" or "this and all following visits".
   // Pre-replay build: the same sheet for several ticked visits — one shift for all of them; "Also move all following visits"
   // counts and moves, per series, everything scheduled after its earliest ticked visit.
+  // The question in the job form when a new job's (first) visit lands on a day its customer already has one (Day 22). Shown in
+  // place of the form's buttons, like "Discard your changes?"; the form stays as typed until a choice is made.
+  G.sameDayAsk = (form, v0, day, canAdd) => {
+    const bar = form.querySelector('.sticky-actions:not(.same-day)'), j0 = G.get('jobs', v0.jobId) || {}, name = G.customer(j0.customerId).name;
+    const old = form.querySelector('.same-day'); if (old) old.remove();
+    const ask = document.createElement('div'); ask.className = 'actions sticky-actions same-day';
+    ask.innerHTML = `<p class="small grow" id="sameDayQ"><b>${h(name)} already has a visit on ${h(G.fmtDate(day))}</b> (${h(j0.title || 'a job')}).${canAdd ? '' : ' Create this job anyway?'}</p>
+      ${canAdd ? '<button type="button" class="btn alt" data-same="add">Add to that visit</button><button type="button" class="btn alt" data-same="new">Create separate visit</button>'
+        : '<button type="button" class="btn alt" data-same="new">Create</button>'}<button type="button" class="btn alt" data-same="cancel">Cancel</button>`;
+    if (bar) { bar.hidden = true; bar.before(ask); } else form.append(ask);
+    const done = () => { ask.remove(); if (bar) bar.hidden = false; };
+    ask.querySelector('[data-same=cancel]').onclick = done;
+    ask.querySelector('[data-same=new]').onclick = () => { done(); form._sameDay = 'ok'; form.requestSubmit(); };
+    const add = ask.querySelector('[data-same=add]');
+    if (add) add.onclick = () => {
+      const lines = G.readItems(form).map(i => ({ desc: i.desc, qty: +i.qty || 1, price: G.r2(+i.price || 0), taxable: !!i.taxable }));   // as the form reads now
+      G.undoable(`Added to ${name}'s visit on ${G.fmtDate(day)}`, () => { v0.extras = (v0.extras || []).concat(lines); });
+      G.closeSheet(); G.go('#/visit/' + v0.id);
+    };
+  };
   // ---------- moving visits: never two visits of one job on one day (replay Day 21, owner 16 Dec) ----------
   // moves: [[visit, new date], …]. A visit that would land on a day its job already has a visit (scheduled or done; a skipped
   // one, or a cancelled job's, does not count) is stopped: it stays where it was and is named (G.notMoved). A visit landing on
@@ -805,15 +839,22 @@
     }
     return { go, stop, kept };
   };
-  // The visits a move stopped, named, each staying on its own day (tap one to open it — to skip it, if the other visit covers it).
-  G.notMoved = stop => {
-    if (!stop.length) return;
-    const one = stop.length === 1;
-    G.openSheet(`<h2>${one ? 'Not moved' : `${stop.length} visits not moved`}</h2>
-      <p class="small">${one ? 'Its job already has a visit on that day, so it stays where it was' : 'Each one\'s job already has a visit on that day, so they stay where they were'}: never two visits of one job on one day.</p>
-      <div class="list" id="notMoved">${stop.map(([x, d]) => { const j = G.get('jobs', x.jobId) || {};
-        return `<a class="row" href="#/visit/${x.id}"><div class="main"><b>${h(G.customer(j.customerId).name)}</b><small>${h(j.title ? j.title + ' · ' : '')}stays on ${h(G.fmtDate(x.date))} · ${h(G.fmtDate(d))} already has this job's visit</small></div></a>`; }).join('')}</div>
-      <p class="small muted">Open one to skip it if the other visit covers it.</p>
+  // The visits a move left where they were, each named with its own reason (Day 22): stopped — the job already has a visit on
+  // that day; kept — the person chose Cancel when asked about another job's visit that day. Tap one to open it (to skip it if
+  // the other visit covers it).
+  G.notMoved = (stop, kept = []) => {
+    const all = stop.map(m => [m, 'stop']).concat(kept.map(m => [m, 'kept']));
+    if (!all.length) return;
+    const jobOf = x => G.get('jobs', x.jobId) || {};
+    const other = (x, d) => { const c = jobOf(x).customerId, y = G.all('visits').find(z => z.id !== x.id && z.date === d && z.status !== 'skipped' && z.jobId !== x.jobId && jobOf(z).customerId === c);
+      return y ? jobOf(y).title || 'another job' : 'another job'; };
+    G.openSheet(`<h2>${all.length === 1 ? 'Not moved' : `${all.length} visits not moved`}</h2>
+      <p class="small">${all.length === 1 ? 'It stays where it was' : 'Each one stays where it was'}:</p>
+      <div class="list" id="notMoved">${all.map(([[x, d], why]) => { const j = jobOf(x);
+        const reason = why === 'stop' ? `${h(G.fmtDate(d))} already has this job's visit — never two visits of one job on one day`
+          : `you kept it (${h(G.fmtDate(d))} has the ${h(other(x, d))} visit)`;
+        return `<a class="row" href="#/visit/${x.id}" data-why="${why}"><div class="main"><b>${h(G.customer(j.customerId).name)}</b><small>${h(j.title ? j.title + ' · ' : '')}stays on ${h(G.fmtDate(x.date))} · ${reason}</small></div></a>`; }).join('')}</div>
+      ${stop.length ? '<p class="small muted">Open one to skip it if the other visit covers it.</p>' : ''}
       <button type="button" class="btn block" data-act="close">OK</button>`);
   };
   // the moves for a series pushed by N days from a date (what G.pushOut moves)
@@ -849,7 +890,7 @@
           ones.forEach(moveOne);   // a one-off among them moves on its own
           G.ticked.clear();
         });
-        G.notMoved(r.stop);
+        G.notMoved(r.stop, r.kept);
         return;
       }
       if (!many) {
@@ -859,7 +900,7 @@
         if (newDate !== v.date) { v.moved = true; if (!v.slot) v.slot = v.date; } v.date = newDate; v.time = time; G.save(); G.render(); G.toast('Rescheduled to ' + G.fmtDate(v.date)); return; }
       const r = await G.moveCheck(vs.map(x => [x, G.addDays(x.date, days)])), held = new Set(r.stop.concat(r.kept).map(([x]) => x.id)), goes = vs.filter(x => !held.has(x.id));
       if (goes.length) await G.undoable(`${goes.length} visit${goes.length === 1 ? '' : 's'} moved ${days > 0 ? '+' : ''}${days} day${Math.abs(days) === 1 ? '' : 's'}`, () => { goes.forEach(moveOne); G.ticked.clear(); });
-      G.notMoved(r.stop);
+      G.notMoved(r.stop, r.kept);
     });
     const dateIn = s.querySelector('[name=date]'), out = s.querySelector('#stDays'), all = s.querySelector('[name=all]'), hint = s.querySelector('#rsHint');
     const sync = () => {

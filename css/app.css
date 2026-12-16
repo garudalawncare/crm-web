@@ -595,6 +595,7 @@ table.items tr.neg td{color:var(--red)}
 .fb-why,.form-err{color:var(--red);font-size:var(--fs-label);font-weight:600;margin:var(--s2) 0}
 input.fb-ok,select.fb-ok{border-color:var(--green)!important;box-shadow:0 0 0 2px var(--sage-soft)}
 .discard-ask{align-items:center}
+.same-day{align-items:center;flex-wrap:wrap}.same-day #sameDayQ{flex:1 1 100%;margin:0 0 var(--s2)}
 .green-t{color:var(--green)}
 .key-row{display:flex;align-items:center;gap:var(--s3);min-height:var(--tap)}.key-mask{letter-spacing:.08em}
 /* the Excel preview (owner, 7 Dec) */
