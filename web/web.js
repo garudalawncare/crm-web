@@ -211,8 +211,10 @@
     const a = P().auth; if (a && a.access) await cli().signOut(a).catch(() => {});
     G.webForget(); signingOut = true; location.replace(location.pathname);
   });
-  // (a change of the person's own settings not sent yet counts too: replay Day 20, a Display tick lost with the closed tab)
-  window.addEventListener('beforeunload', e => { if (!signingOut && G.syncOn && G.syncOn() && (G.syncWaiting() || (G.personUnsent && G.personUnsent()))) { e.preventDefault(); e.returnValue = ''; } });
+  // (a change of the person's own settings not sent yet counts too: replay Day 20, a Display tick lost with the closed tab;
+  // and typing not saved yet in a sheet or a Settings form, sync or not: replay Day 21, a reload lost a new job half typed)
+  window.addEventListener('beforeunload', e => { if (signingOut) return;
+    if ((G.syncOn && G.syncOn() && (G.syncWaiting() || (G.personUnsent && G.personUnsent()))) || (G.unsavedTyped && G.unsavedTyped())) { e.preventDefault(); e.returnValue = ''; } });
 
   // ---------- a newer version ----------
   G.webCheckVersion = async () => {

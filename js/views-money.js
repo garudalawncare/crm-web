@@ -72,7 +72,7 @@
         const nj = G.get('jobs', next.jobId) || {}, nc = G.customer(nj.customerId), na = G.addressOf(nj.propertyId, nj.customerId), ph = nc.phone2 || nc.phone;
         return `<div class="card next-up"><a class="grow" href="#/visit/${next.id}"><small>Next up${next.time ? ' · ' + h(G.fmtTime(next.time)) : ''}</small><b>${h(nc.name)}</b><span class="small muted">${h([nj.title, na].filter(Boolean).join(' · '))}</span></a>
           <div class="next-acts">${ph ? `<a class="btn alt sm" href="${G.sms(ph, G.onMyWayText(nc, na))}">🚗 On my way</a>` : ''}<button class="btn sm" data-act="completeVisit" data-id="${next.id}">✓ Done</button></div></div>`;
-      })() : '';
+      })() : done ? '<div class="card next-up all-done" id="allDone"><div class="grow"><small>Next up</small><b>All done today ✓</b></div></div>' : '';   // ticked, today's visits all done: said, not gone (Day 21)
       // The day at a glance: how many visits, what they are worth, how many are done.
       const pct = todays.length ? Math.round((done + skipped) / todays.length * 100) : 0;
       const dayCard = `<a class="card day-card" href="#/schedule"><div class="head-row"><h3 class="grow">Today · ${h(G.parse(t).toLocaleDateString('en-CA', { weekday: 'long', month: 'short', day: 'numeric' }))}</h3><span class="muted">›</span></div>

@@ -614,6 +614,8 @@
     if (!notYet(v)) return true;
     if (G.role() === 'crew') { G.warn(`This visit is for ${G.fmtDateY(v.date)}. To do it today, ask the office to move it to today.`); return false; }
     if (!(await G.confirm(`This visit is on ${G.fmtDateY(v.date)}. Do it today?`, 'Do it today', false))) return false;
+    const r = await G.moveCheck([[v, G.today()]]);   // never two visits of one job on one day (Day 21)
+    if (r.stop.length) { G.notMoved(r.stop); return false; } if (r.kept.length) return false;
     v.moved = true; if (!v.slot) v.slot = v.date; v.date = G.today(); G.save();
     return true;
   };
@@ -775,6 +777,47 @@
   // jobs choose "only this visit" or "this and all following visits".
   // Pre-replay build: the same sheet for several ticked visits — one shift for all of them; "Also move all following visits"
   // counts and moves, per series, everything scheduled after its earliest ticked visit.
+  // ---------- moving visits: never two visits of one job on one day (replay Day 21, owner 16 Dec) ----------
+  // moves: [[visit, new date], …]. A visit that would land on a day its job already has a visit (scheduled or done; a skipped
+  // one, or a cancelled job's, does not count) is stopped: it stays where it was and is named (G.notMoved). A visit landing on
+  // a day its customer has a visit of another job is asked once (it can be on purpose: a clean-up and the grass cut); Cancel
+  // keeps those where they are. Every way of moving a visit goes through here: Reschedule (one, several, or with the following
+  // visits), a drop in the month view, and "Do it today". Answers { go, stop, kept }.
+  G.moveCheck = async moves => {
+    const jobOf = x => G.get('jobs', x.jobId) || {};
+    const live = G.all('visits').filter(y => y.status !== 'skipped' && jobOf(y).status !== 'cancelled');
+    let go = moves.filter(([x, d]) => d && d !== x.date);
+    const stop = [];
+    const dateIn = list => { const at = new Map(list.map(([x, d]) => [x.id, d])); return y => at.has(y.id) ? at.get(y.id) : y.date; };
+    for (let again = true; again;) {   // a visit stopped stays on its day, which can stop another
+      again = false; const dateOf = dateIn(go);
+      const m = go.find(([x, d]) => live.some(y => y.id !== x.id && y.jobId === x.jobId && dateOf(y) === d));
+      if (m) { stop.push(m); go = go.filter(n => n !== m); again = true; }
+    }
+    const dateOf = dateIn(go);
+    const ask = go.filter(([x, d]) => { const c = jobOf(x).customerId;
+      return live.some(y => y.id !== x.id && y.jobId !== x.jobId && (G.get('jobs', y.jobId) || {}).customerId === c && dateOf(y) === d); });
+    let kept = [];
+    if (ask.length) {
+      const who = [...new Set(ask.map(([x, d]) => `${G.customer(jobOf(x).customerId).name} (${G.fmtDate(d)})`))].join(', ');
+      const ok = await G.confirm(`${who} already ${ask.length === 1 ? 'has' : 'have'} a visit of another job that day. Move ${ask.length === 1 ? 'this visit' : 'these visits'} there too?`, 'Move', false);
+      if (!ok) { kept = ask; go = go.filter(m => !ask.includes(m)); }
+    }
+    return { go, stop, kept };
+  };
+  // The visits a move stopped, named, each staying on its own day (tap one to open it — to skip it, if the other visit covers it).
+  G.notMoved = stop => {
+    if (!stop.length) return;
+    const one = stop.length === 1;
+    G.openSheet(`<h2>${one ? 'Not moved' : `${stop.length} visits not moved`}</h2>
+      <p class="small">${one ? 'Its job already has a visit on that day, so it stays where it was' : 'Each one\'s job already has a visit on that day, so they stay where they were'}: never two visits of one job on one day.</p>
+      <div class="list" id="notMoved">${stop.map(([x, d]) => { const j = G.get('jobs', x.jobId) || {};
+        return `<a class="row" href="#/visit/${x.id}"><div class="main"><b>${h(G.customer(j.customerId).name)}</b><small>${h(j.title ? j.title + ' · ' : '')}stays on ${h(G.fmtDate(x.date))} · ${h(G.fmtDate(d))} already has this job's visit</small></div></a>`; }).join('')}</div>
+      <p class="small muted">Open one to skip it if the other visit covers it.</p>
+      <button type="button" class="btn block" data-act="close">OK</button>`);
+  };
+  // the moves for a series pushed by N days from a date (what G.pushOut moves)
+  const seriesMoves = (j, from, days) => G.all('visits').filter(x => x.jobId === j.id && x.status === 'scheduled' && x.date >= from).map(x => [x, G.addDays(x.date, days)]);
   G.act('reschedule', d => {
     const vs = (d.ids || [d.id]).map(id => G.get('visits', id)).filter(v => v && G.canReschedule(v)).sort((a, b) => a.date.localeCompare(b.date));
     if (!vs.length) return;
@@ -791,21 +834,32 @@
       <div class="grid2">${G.fld(many ? 'Date (the earliest)' : 'Date', 'date', v.date, 'date', 'required')}${G.timeFld('Time (optional)', 'time', v.time)}</div>
       ${recurring ? `<label class="checkline"><input type="checkbox" name="all"> Also move all following visits${later ? ` (${later} more)` : ''}</label>
         <p class="small muted" id="rsHint"></p>` : `<p class="small muted">${many ? 'Moves these visits.' : 'Moves this visit.'}</p>`}
-      ${G.formEnd('Save')}</form>`, fd => {
+      ${G.formEnd('Save')}</form>`, async fd => {
       const newDate = fd.get('date'), days = G.daysBetween(v.date, newDate), time = fd.get('time'), moveTime = time !== (v.time || '');
       const moveOne = x => { const nd = G.addDays(x.date, days); if (nd !== x.date) { x.moved = true; if (!x.slot) x.slot = x.date; } x.date = nd; if (moveTime) x.time = time; };
       if (recurring && fd.get('all')) {
-        G.undoable(days ? `${many ? `These ${vs.length}` : 'This'} and ${later} following visit${later === 1 ? '' : 's'} moved ${days > 0 ? '+' : ''}${days} day${Math.abs(days) === 1 ? '' : 's'}` : 'Time updated for the series', () => {
-          Object.values(firstOf).forEach(f => { const jj = jobOf(f), series = G.all('visits').filter(x => x.jobId === jj.id && x.status === 'scheduled' && x.date >= f.date);
+        // never two visits of one job on one day (Day 21): a series that would make one is not pushed, and is named
+        const r = await G.moveCheck(Object.values(firstOf).flatMap(f => seriesMoves(jobOf(f), f.date, days)).concat(vs.filter(x => !recOf(x)).map(x => [x, G.addDays(x.date, days)])));
+        const held = new Set(r.stop.concat(r.kept).map(([x]) => x.jobId)), goes = new Set(r.go.map(([x]) => x.id));
+        const firsts = Object.values(firstOf).filter(f => !held.has(f.jobId)), ones = vs.filter(x => !recOf(x) && (!days || goes.has(x.id)));
+        if (firsts.length || ones.length) await G.undoable(days ? `${many ? `These ${vs.length}` : 'This'} and ${later} following visit${later === 1 ? '' : 's'} moved ${days > 0 ? '+' : ''}${days} day${Math.abs(days) === 1 ? '' : 's'}` : 'Time updated for the series', () => {
+          firsts.forEach(f => { const jj = jobOf(f), series = G.all('visits').filter(x => x.jobId === jj.id && x.status === 'scheduled' && x.date >= f.date);
             if (days) G.pushOut(jj, f.date, days);
             if (moveTime) { series.forEach(x => { x.time = time; }); jj.rule.time = time; } });
-          vs.filter(x => !recOf(x)).forEach(moveOne);   // a one-off among them moves on its own
+          ones.forEach(moveOne);   // a one-off among them moves on its own
           G.ticked.clear();
         });
+        G.notMoved(r.stop);
         return;
       }
-      if (!many) { if (newDate !== v.date) { v.moved = true; if (!v.slot) v.slot = v.date; } v.date = newDate; v.time = time; G.save(); G.render(); G.toast('Rescheduled to ' + G.fmtDate(v.date)); return; }
-      G.undoable(`${vs.length} visits moved ${days > 0 ? '+' : ''}${days} day${Math.abs(days) === 1 ? '' : 's'}`, () => { vs.forEach(moveOne); G.ticked.clear(); });
+      if (!many) {
+        const r = await G.moveCheck([[v, newDate]]);
+        if (r.stop.length) { G.notMoved(r.stop); return; }
+        if (r.kept.length) return;
+        if (newDate !== v.date) { v.moved = true; if (!v.slot) v.slot = v.date; } v.date = newDate; v.time = time; G.save(); G.render(); G.toast('Rescheduled to ' + G.fmtDate(v.date)); return; }
+      const r = await G.moveCheck(vs.map(x => [x, G.addDays(x.date, days)])), held = new Set(r.stop.concat(r.kept).map(([x]) => x.id)), goes = vs.filter(x => !held.has(x.id));
+      if (goes.length) await G.undoable(`${goes.length} visit${goes.length === 1 ? '' : 's'} moved ${days > 0 ? '+' : ''}${days} day${Math.abs(days) === 1 ? '' : 's'}`, () => { goes.forEach(moveOne); G.ticked.clear(); });
+      G.notMoved(r.stop);
     });
     const dateIn = s.querySelector('[name=date]'), out = s.querySelector('#stDays'), all = s.querySelector('[name=all]'), hint = s.querySelector('#rsHint');
     const sync = () => {
@@ -1246,7 +1300,9 @@
   G.monthDrop = (id, date) => {
     const v = G.get('visits', id); if (!v || v.status !== 'scheduled' || date === v.date) return;
     const j = G.get('jobs', v.jobId) || { rule: {} }, days = G.daysBetween(v.date, date), name = G.customer(j.customerId).name;
-    const only = () => G.undoable(`${name} moved to ${G.dayLabel(date)}`, () => { v.moved = true; if (!v.slot) v.slot = v.date; v.date = date; });
+    const only = async () => { const r = await G.moveCheck([[v, date]]);   // never two visits of one job on one day (Day 21)
+      if (r.stop.length) { G.notMoved(r.stop); return; } if (r.kept.length) return;
+      G.undoable(`${name} moved to ${G.dayLabel(date)}`, () => { v.moved = true; if (!v.slot) v.slot = v.date; v.date = date; }); };
     if (!(j.rule && j.rule.freq !== 'none')) { only(); return; }
     const later = G.all('visits').filter(x => x.jobId === j.id && x.status === 'scheduled' && x.date > v.date && x.id !== v.id).length;
     G.openSheet(`<h2>Move to ${h(G.dayLabel(date))}</h2><p class="small muted">${h(name)}${j.title ? ' · ' + h(j.title) : ''} · from ${h(G.dayLabel(v.date))}</p>
@@ -1254,7 +1310,9 @@
       <button class="btn alt" id="mdAll">Also move all following visits${later ? ` (${later} more)` : ''}</button>
       <button class="btn alt" data-act="close">Cancel</button></div>`);
     document.getElementById('mdOnly').onclick = () => { G.closeSheet(); only(); };
-    document.getElementById('mdAll').onclick = () => { G.closeSheet(); G.undoable(`This and ${later} following visit${later === 1 ? '' : 's'} moved ${days > 0 ? '+' : ''}${days} day${Math.abs(days) === 1 ? '' : 's'}`, () => G.pushOut(j, v.date, days)); };
+    document.getElementById('mdAll').onclick = async () => { G.closeSheet();
+      const r = await G.moveCheck(seriesMoves(j, v.date, days)); if (r.stop.length) { G.notMoved(r.stop); return; } if (r.kept.length) return;
+      G.undoable(`This and ${later} following visit${later === 1 ? '' : 's'} moved ${days > 0 ? '+' : ''}${days} day${Math.abs(days) === 1 ? '' : 's'}`, () => G.pushOut(j, v.date, days)); };
   };
   // Pick a date without leaving Month (dense style).
   G.act('schedSelDay', d => { G.state.day = d.val; G.render(); });

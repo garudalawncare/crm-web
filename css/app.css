@@ -367,7 +367,7 @@ a.block-link{display:block;color:inherit}
 .row a.main{color:inherit}
 .next-up{display:flex;align-items:center;gap:var(--s3);border-left:4px solid var(--gold)}
 .next-up>a{display:block;color:inherit;min-width:0}
-.next-up>a small{display:block;font-size:var(--fs-caption);font-weight:700;color:var(--gold-t);text-transform:uppercase;letter-spacing:.06em}
+.next-up>a small,.next-up.all-done small{display:block;font-size:var(--fs-caption);font-weight:700;color:var(--gold-t);text-transform:uppercase;letter-spacing:.06em}
 .next-up>a b{display:block;font-size:var(--fs-body);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .next-up>a .small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .next-acts{display:flex;flex-direction:column;gap:var(--s2);flex:none}

@@ -97,6 +97,10 @@
   });
   G.saved = f => { if (!f) return; f._dirty = false; f._snap = G.formSnap(f); const b = keepSave(f); if (b) { b.classList.add('clean'); G.fb(b, 'ok'); } };
   G.unsavedForm = () => [...document.querySelectorAll('#view form[data-keep]')].find(G.formChanged) || null;
+  // Typing not saved yet anywhere on the page: an open sheet's form, or a Settings form (replay Day 21: a reload in the middle
+  // of a new job lost what was typed; the web asks before the page is left).
+  G.unsavedTyped = () => { const w = document.getElementById('sheetWrap'), f = w && !w.hidden && document.querySelector('#sheet form');
+    return !!(f && G.formChanged(f)) || !!G.unsavedForm(); };
   // A tap anywhere but on the toast's own buttons also closes it (the tap still reaches what is under it).
   document.addEventListener('pointerdown', e => { const t = $('#toast'); if (t && !t.hidden && !(e.target.closest && e.target.closest('#toast .toast-btn'))) { t.hidden = true; clearTimeout(toastTimer); } }, true);
   function showToast(msg, actionLabel, fn, label2, fn2) {
