@@ -121,7 +121,7 @@
   // The router: everything goes through the gate; the address asked for is kept and opened once in.
   const render0 = G.render;
   G.render = function (keepScroll, bg) {
-    if (polling && !userTick && busy()) { heldBack = true; return; }
+    if (polling && !userTick && !G.navigating && busy()) { heldBack = true; return; }   // (going to another screen is never held: replay Day 20)
     heldBack = false;
     const st = G.webState(), gate = /^#\/?websignin/.test(location.hash);
     document.documentElement.classList.toggle('web-out', st !== 'ready');
@@ -204,13 +204,15 @@
 
   // ---------- sign-out, and leaving with changes not sent ----------
   G.act('webSignOut', async () => {
-    let w = G.syncOn() ? G.syncWaiting() : 0;
-    if (w) { await G.syncNow().catch(() => {}); w = G.syncWaiting(); }
+    const unsent = () => G.syncOn() ? G.syncWaiting() + (G.personUnsent ? G.personUnsent() : 0) : 0;   // the person's own settings too (Day 20)
+    let w = unsent();
+    if (w) { await G.syncNow().catch(() => {}); w = unsent(); }
     if (!(await G.confirm(w ? `${w} change${w > 1 ? 's' : ''} could not be sent and will be lost. Sign out anyway?` : 'Sign out of this browser?', 'Sign out', !!w))) return;
     const a = P().auth; if (a && a.access) await cli().signOut(a).catch(() => {});
     G.webForget(); signingOut = true; location.replace(location.pathname);
   });
-  window.addEventListener('beforeunload', e => { if (!signingOut && G.syncOn && G.syncOn() && G.syncWaiting()) { e.preventDefault(); e.returnValue = ''; } });
+  // (a change of the person's own settings not sent yet counts too: replay Day 20, a Display tick lost with the closed tab)
+  window.addEventListener('beforeunload', e => { if (!signingOut && G.syncOn && G.syncOn() && (G.syncWaiting() || (G.personUnsent && G.personUnsent()))) { e.preventDefault(); e.returnValue = ''; } });
 
   // ---------- a newer version ----------
   G.webCheckVersion = async () => {

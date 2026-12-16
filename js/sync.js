@@ -30,28 +30,47 @@
   // setting. Text size is two settings, one for phones and one for the web. The business's yard is a business setting
   // (S.yard); the home address is the person's own. Never here: the device's locks (PIN, fingerprint, trust, the backup
   // password), its connection and sync bookkeeping, facts and caches about it (Google's road table among them).
-  const PERSON = ['fsScale', 'show', 'monthViewStyle', 'routeMapOpen', 'addrLookup', 'arrivalNudge', 'notifyMorning', 'notifyTime', 'notifyOverdue',
-    'notifyQuotes', 'notifyReminders', 'routeStart', 'routeEnd', 'avoidTolls', 'home', 'seenTeamDeletes', 'timer'];
+  // Each of Display's ticks is a setting of its own ("show.todayNext", on the server "showTodayNext"; replay Day 20, 15 Dec):
+  // a tick changed on one device and another tick changed on another no longer overwrite each other. The single "show"
+  // kept by v49–v51 is read only for a tick the server holds no setting of its own for yet.
+  const SHOWS = Object.keys(G.SHOW || {});
+  const PERSON = ['fsScale', ...SHOWS.map(c => 'show.' + c), 'monthViewStyle', 'routeMapOpen', 'addrLookup', 'arrivalNudge', 'notifyMorning', 'notifyTime',
+    'notifyOverdue', 'notifyQuotes', 'notifyReminders', 'routeStart', 'routeEnd', 'avoidTolls', 'home', 'seenTeamDeletes', 'timer'];
   G.PERSON_KEYS = PERSON;
   const PERSON_EVERY = 120000;   // with nothing to send, the server's copy is read at most every 2 minutes (the web syncs every ~10 s)
-  const srvKey = k => (k === 'fsScale' && G.WEB ? 'fsScaleWeb' : k);
-  const pGet = k => { const v = k === 'home' ? (P().places || {}).home : P()[k]; return v === undefined ? null : v; };
-  const pSet = (k, v) => { const d = P(); if (k === 'home') d.places = Object.assign({}, d.places || {}, { home: v }); else if (v === null) delete d[k]; else d[k] = v; };
+  const tick = k => k.startsWith('show.') ? k.slice(5) : '';
+  const srvKey = k => tick(k) ? 'show' + tick(k)[0].toUpperCase() + tick(k).slice(1) : (k === 'fsScale' && G.WEB ? 'fsScaleWeb' : k);
+  const pGet = k => { const c = tick(k), v = c ? (P().show || {})[c] : k === 'home' ? (P().places || {}).home : P()[k]; return v === undefined ? null : v; };
+  const pSet = (k, v) => { const d = P(), c = tick(k);
+    if (c) { const o = Object.assign({}, d.show || {}); if (v === null) delete o[c]; else o[c] = v; d.show = o; }
+    else if (k === 'home') d.places = Object.assign({}, d.places || {}, { home: v }); else if (v === null) delete d[k]; else d[k] = v; };
   const js = v => JSON.stringify(v === undefined ? null : v);
   const PS = () => P().person || (P().person = { at: {}, seen: {}, pending: {} });
-  // A save that changed one of them: it is stamped with that time and waits to go up.
+  // A save that changed one of them: it is stamped with that time and waits to go up. Answers whether one did.
   function personScan() {
-    const ps = PS(), now = Date.now();
-    PERSON.forEach(k => { const j = js(pGet(k)); if (!(k in ps.seen)) { ps.seen[k] = j; return; } if (ps.seen[k] !== j) { ps.seen[k] = j; ps.at[k] = now; ps.pending[k] = 1; } });
+    const ps = PS(), now = Date.now(); let n = 0;
+    if ('show' in ps.seen || 'show' in ps.at || 'show' in ps.pending) {   // bookkeeping from v49–v51 ("show" whole): one per tick, the same time
+      const at = +ps.at.show || 0, was = !!ps.pending.show;
+      SHOWS.forEach(c => { const k = 'show.' + c; ps.seen[k] = js(pGet(k)); if (at && !(+ps.at[k] > at)) ps.at[k] = at; if (was) ps.pending[k] = 1; });
+      delete ps.seen.show; delete ps.at.show; delete ps.pending.show; }
+    PERSON.forEach(k => { const j = js(pGet(k)); if (!(k in ps.seen)) { ps.seen[k] = j; return; } if (ps.seen[k] !== j) { ps.seen[k] = j; ps.at[k] = now; ps.pending[k] = 1; n++; } });
+    return n;
   }
-  G.onFlush.push(personScan);   // stamped as the save is written, the same moment as the records changed with it
+  // stamped as the save is written, the same moment as the records changed with it; and sent within a couple of seconds,
+  // not at the next sync (replay Day 20: a Display tick changed just before the web's tab was closed was lost)
+  G.onFlush.push(() => { if (personScan() && G.syncSoon) G.syncSoon(1500); });
   G.personWaiting = () => Object.keys(PS().pending);   // for the screens and the tests
+  // changes of the person's own settings not sent yet, for the warning when the web's tab is closed or the person signs out
+  // (none counted when this server cannot keep them, before 023: they could never be sent)
+  G.personUnsent = () => PS().error ? 0 : Object.keys(PS().pending).length;
   // The server's copy: a setting newer than this device's, and not changed here since, is taken. A setting the server does
   // not have yet is offered by a phone that held it before this build (as the oldest of all, so any real change elsewhere
   // wins); the web, and a phone someone else signed in on, start from the server's copy.
   function personTake(data) {
     const ps = PS(); let changed = false;
-    PERSON.forEach(k => { const x = data[srvKey(k)];
+    const old = data.show && typeof data.show === 'object' && data.show.v && typeof data.show.v === 'object' ? data.show : null;   // v49–v51's single "show"
+    PERSON.forEach(k => { let x = data[srvKey(k)];
+      if ((!x || typeof x !== 'object') && tick(k) && old) x = { v: tick(k) in old.v ? old.v[tick(k)] : null, at: old.at };
       if (!x || typeof x !== 'object') { if (!G.WEB && !ps.noOffer && !(k in ps.at) && pGet(k) != null) { ps.at[k] = 1; ps.pending[k] = 1; } return; }
       const at = +x.at || 0; if (at <= (+ps.at[k] || 0)) return;   // not newer than this device's (a change here waiting to go up is newer)
       ps.at[k] = at; if (js(x.v) !== ps.seen[k]) { pSet(k, x.v); ps.seen[k] = js(pGet(k)); changed = true; } });
@@ -71,7 +90,7 @@
       else if (S.yard && G.sameAddr && G.sameAddr(S.yard, pl.yard)) { delete pl.yard; G.save(); } }
     personScan();
     for (let round = 0; round < 2; round++) {
-      const keys = Object.keys(ps.pending);
+      const keys = Object.keys(ps.pending).slice(0, 40);   // the server takes at most 40 in one call; the rest in the next round
       if (!keys.length && ps.gotAt && Date.now() - ps.gotAt < PERSON_EVERY) return;
       let r; const sentAt = {};
       if (keys.length) { const ch = {}; keys.forEach(k => { sentAt[k] = +ps.at[k] || 1; ch[srvKey(k)] = { v: pGet(k), at: sentAt[k] }; });

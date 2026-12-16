@@ -863,24 +863,38 @@
       ${t.edited ? `<p class="small edited-chip">${h(G.timeEditedNote(t))}</p>` : ''}
       ${G.fld('Note', 'note', t.note)}
       ${G.formEnd('Save', isNew ? '' : '<button type="button" class="btn red" id="delT">Delete</button>')}</form>`, fd => {
-      const date = fd.get('date'), tin = fd.get('tin'), tout = fd.get('tout');
-      let start = atTime(date, tin), end = atTime(date, tout);
-      if (start && end && end <= start) end += 86400000;   // past midnight
-      let minutes = start && end ? Math.round((end - start) / 60000) : (+fd.get('minutes') || 0);
+      const date = fd.get('date'), tin = fd.get('tin'), tout = fd.get('tout'), typed = Math.round(+fd.get('minutes') || 0), form = G.$('#sheet form');
+      let start = atTime(date, tin), end = atTime(date, tout), minutes = typed;
+      // Replay Day 20 (15 Dec): the same clock in and out is no span (it was read as past midnight: 24 h), and minutes typed
+      // are kept (they were overwritten by the clock times). Clock out before clock in is past midnight.
+      if (start && end && end !== start) {
+        if (end < start) end += 86400000;
+        const span = Math.round((end - start) / 60000);
+        if (typed > 0 && typed !== span && !(form && form._timesByHand)) end = start + typed * 60000;   // minutes typed: clock out moves
+        else minutes = span;
+      } else if (start) end = start + minutes * 60000;
+      if (minutes > 720 && form && form._longOk !== minutes) { form._longOk = minutes;   // over 12 hours on one entry: asked once
+        G.warn(`${G.fmtHours(minutes)} on one time entry. Is that right? Save again to keep it.`); return false; }
+      const note = String(fd.get('note') || '').trim();
       const changed = !isNew && (date !== t.date || tin !== hhmm(t.start) || tout !== hhmm(G.timeEnd(t)) || minutes !== +t.minutes);
+      if (!isNew && !changed && note === String(t.note || '').trim()) return;   // nothing changed: the entry stays as it was
       if (changed && !t.edited) { t.edited = true; t.orig = { date: t.date, start: t.start || 0, end: t.end || 0, minutes: +t.minutes || 0 }; }
       if (isNew) t.edited = true;   // typed in by hand, not clocked
-      Object.assign(t, { date, minutes, start, end, note: fd.get('note').trim() });
+      Object.assign(t, { date, minutes, start, end, note });
       if (!t.start) delete t.start; if (!t.end) delete t.end;
       if (changed || isNew) t.editedAt = Date.now();
       if (isNew) G.add('timesheets', t);
       G.save(); G.render();
     });
-    const f = G.$('#sheet form'), upd = () => {
+    const f = G.$('#sheet form'), upd = () => {   // clock in or out changed by hand: the minutes follow (the same time twice: no span)
+      f._timesByHand = true;
       const s = atTime(f.date.value, f.tin.value); let e = atTime(f.date.value, f.tout.value);
-      if (s && e) { if (e <= s) e += 86400000; f.minutes.value = Math.round((e - s) / 60000); }
+      if (s && e && e !== s) { if (e < s) e += 86400000; f.minutes.value = Math.round((e - s) / 60000); }
     };
     f.tin.addEventListener('change', upd); f.tout.addEventListener('change', upd);
+    // minutes typed: the clock out moves to clock in + the minutes (replay Day 20)
+    f.minutes.addEventListener('input', () => { const s = atTime(f.date.value, f.tin.value), m = Math.round(+f.minutes.value || 0);
+      if (s && m > 0) { f.tout.value = hhmm(s + m * 60000); f._timesByHand = false; } });
     const del = G.$('#delT'); if (del) del.onclick = () => { G.closeSheet(); G.undoable('Time deleted', () => G.remove('timesheets', x => x.id === t.id), { ask: 'Delete this time entry?', yes: 'Delete', trash: G.role() === 'crew' ? null : { kind: 'Time entry', label: `${G.fmtDateY(t.date)} · ${t.minutes} min` } }); };   // crew keep no Deleted items
   };
   G.act('addTime', d => timeForm(null, d.job, d.visit));

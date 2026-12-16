@@ -266,29 +266,18 @@
   // Turns an address box into one that suggests as you type. Picking a suggestion also remembers where it is, so the
   // property lands on the route map straight away; a typed address gets its position when saved (G.placeLater).
   // Postal codes after a pick (replay Days 18-19, owner 15 Dec): a postal code you typed is kept in place of the one the pick
-  // brought; a pick Google knows only to the street brings none of its own (a long street has several); when the code you
-  // typed belongs to another area than the pick's (its first three characters), or the pick's city is not the one you typed,
-  // a note under the box says so — it never blocks. No postal code at all: a gentle note.
+  // brought; a pick Google knows only to the street brings none of its own (a long street has several). No note about it
+  // (owner, 15 Dec, after replay Day 20): the code picked or typed is what is saved — the first three characters match the
+  // area, the last three can differ on a new address.
   const PC = /\b([A-Za-z]\d[A-Za-z])[ -]?(\d[A-Za-z]\d)\b/;
   const pcOf = t => { const m = PC.exec(String(t || '')); return m ? (m[1] + ' ' + m[2]).toUpperCase() : ''; };
   G.postalFix = (typed, label, approx) => {
-    const mine = pcOf(typed), theirs = pcOf(label), city = (String(label).split(',')[1] || '').trim();
+    const mine = pcOf(typed), theirs = pcOf(label);
     let out = String(label || '');
     if (theirs && (mine || approx)) out = out.replace(PC, mine).replace(/\s+,/g, ',').replace(/[ ,]+$/, '').trim();
     else if (!theirs && mine) out = out + ' ' + mine;
-    let note = '';
-    if (mine && theirs && mine.slice(0, 3) !== theirs.slice(0, 3)) note = `The postal code you typed (${mine}) is kept. Google places this address in ${city || 'another area'}, postal code ${theirs.slice(0, 3)}… — check the address before saving.`;
-    else if (city && /,/.test(typed)) {
-      const said = String(typed).split(',').slice(1).map(x => x.replace(PC, '').replace(/\b(ON|Ontario|Canada)\b/gi, '').trim()).filter(Boolean);
-      if (said.length && !said.some(x => x.toLowerCase() === city.toLowerCase())) note = `You typed ${said[0]}; this address is in ${city}. Check it before saving.`;
-    }
-    if (!note && !pcOf(out)) note = 'No postal code. Add it if you know it.';
-    return { label: out, note };
+    return { label: out };
   };
-  const addrNote = (input, text) => { let n = input.parentNode && input.parentNode.parentNode && input.parentNode.parentNode.querySelector(':scope > .addr-note');
-    if (!text) { if (n) n.remove(); return; }
-    if (!n) { n = document.createElement('p'); n.className = 'small addr-note'; input.parentNode.insertAdjacentElement('afterend', n); }
-    n.textContent = text; };
   G.wireAddress = function (input) {
     if (!input || input._ac) return; input._ac = true;
     const wrap = document.createElement('div'); wrap.className = 'ac-wrap';
@@ -313,7 +302,7 @@
         btn.onmousedown = e => e.preventDefault();          // keep the keyboard from stealing the tap
         btn.onclick = async () => {
           const r = rows[+btn.dataset.i], typed = String(input.value), typedNum = (typed.match(/^\s*(\d+[A-Za-z]?)\b/) || [])[1] || '';
-          input.value = r.label; close(); addrNote(input, '');
+          input.value = r.label; close();
           delete input.dataset.lat; delete input.dataset.lng; delete input.dataset.approx;
           if (r.pred) { input.dataset.pending = '1';
             try { const w = await placeWhere(r.pred, input, r.num, typedNum); if (w && input.value === r.label) {
@@ -321,14 +310,14 @@
               input.dataset.lat = w.lat; input.dataset.lng = w.lng; if (r.approx || w.approx) input.dataset.approx = '1'; } } catch (e) { /* looked up again when saved */ }
             delete input.dataset.pending; }
           else if (r.lat) { input.dataset.lat = r.lat; input.dataset.lng = r.lng; if (r.approx) input.dataset.approx = '1'; }
-          // the postal code you typed is kept, and a mismatch is said (Days 18-19, owner 15 Dec)
-          const pf = G.postalFix(typed, input.value, !!input.dataset.approx); input.value = pf.label; addrNote(input, pf.note);
+          // the postal code you typed is kept (Days 18-19, owner 15 Dec); nothing is said about it (owner, after Day 20)
+          input.value = G.postalFix(typed, input.value, !!input.dataset.approx).label;
           input.dispatchEvent(new Event('change', { bubbles: true }));
         };
       });
     };
     input.addEventListener('input', () => {
-      delete input.dataset.lat; delete input.dataset.lng; delete input.dataset.approx; addrNote(input, '');
+      delete input.dataset.lat; delete input.dataset.lng; delete input.dataset.approx;
       const q = input.value.trim();
       clearTimeout(timer);
       if (q.length < 3) return close();

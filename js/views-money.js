@@ -356,10 +356,10 @@
       ${p.voided ? `<p class="note">Void${p.voided.why ? ': ' + h(p.voided.why) : ''}. It is in Deleted items.</p>` : `
       ${used.length ? `<div class="section-h"><h2>Used on</h2></div><div class="list">${used.map(line).join('')}</div>` : ''}
       ${left > 0.004 ? `<p class="small" id="payLeft"><b>${money(left)}</b> ${q ? `held as the deposit for quote ${h(G.docNo(q))}` : 'is customer credit'}</p>` : ''}
-      <div class="actions mt"><button type="button" class="btn alt" data-act="payEdit" data-id="${p.id}">✏️ Edit date, method or note</button>
-        <button type="button" class="btn alt" data-act="payAmount" data-id="${p.id}">Change amount</button></div>
+      <div class="actions mt"><button type="button" class="btn alt" data-act="payEdit" data-id="${p.id}">✏️ Edit method, reference or note</button>
+        <button type="button" class="btn alt" data-act="payAmount" data-id="${p.id}">Change amount or date</button></div>
       <button type="button" class="btn red block mt" id="payVoid">Void this payment (entered by mistake)</button>
-      <p class="small muted">It is kept in Deleted items and can be put back. Changing the amount voids it and records it again.</p>`}
+      <p class="small muted">It is kept in Deleted items and can be put back. Changing the amount or the date voids it and records it again.</p>`}
       <button type="button" class="btn alt block" data-act="close">Close</button>`);
     const b = document.getElementById('payVoid'); if (!b) return;
     b.onclick = () => { G.closeSheet();
@@ -369,31 +369,31 @@
         : `Void this ${money(p.amount)} payment? The ${money(left)} ${q ? 'deposit' : 'credit'} goes with it.` }); };
   });
   G.act('payGo', d => { G.closeSheet(); G.go(d.href); });
-  // Edit a payment (replay Day 18, owner 15 Dec): its date, method and reference/note change in place — they move no money.
+  // Edit a payment (replay Day 18, owner 15 Dec): its method and reference/note change in place — they move no money. Its
+  // amount and its date are fixed on the server (since 003: a date edited here came back as it was, replay Day 20), so they
+  // change with "Change amount or date": the payment is voided (the trace stays) and recorded again.
   G.act('payEdit', d => {
     const p = G.get('payments', d.id); if (!p || p.voided) return;
-    G.openSheet(`<h2>Edit payment ${money(p.amount)}</h2><p class="small muted">The amount is changed with “Change amount” (it voids this payment and records it again).</p><form>
-      ${G.fld('Date', 'date', p.date || G.today(), 'date', 'required')}
+    G.openSheet(`<h2>Edit payment ${money(p.amount)}</h2><p class="small muted">${h(fmtDate(p.date))}. The amount or the date is changed with “Change amount or date” (it voids this payment and records it again).</p><form>
       ${G.methodChips(p.method)}
       ${G.fld('Reference (e-Transfer ref, cheque #)', 'ref', p.ref || '')}
       ${G.fld('Note', 'note', p.note || '')}
       ${G.formEnd('Save')}</form>`, (fd, form) => {
-      if (fd.get('date') !== p.date && !G.futurePayOk(form, fd.get('date'))) return false;   // asked only when the date is changed
-      const was = { date: p.date, method: p.method, ref: p.ref || '', note: p.note || '' };
-      const now = { date: fd.get('date') || p.date, method: fd.get('method') || p.method, ref: String(fd.get('ref') || '').trim(), note: String(fd.get('note') || '').trim() };
+      const was = { method: p.method, ref: p.ref || '', note: p.note || '' };
+      const now = { method: fd.get('method') || p.method, ref: String(fd.get('ref') || '').trim(), note: String(fd.get('note') || '').trim() };
       if (JSON.stringify(was) === JSON.stringify(now)) return;
       Object.assign(p, now); G.save(); G.render(); G.toast('Payment updated');
     });
   });
-  // Change a payment's amount: one step — the payment is voided (kept in Deleted items, as the ✕ does), and the payment
-  // form opens filled in with its date, method and reference, on the invoice it paid (or for the customer), the amount to
-  // correct. Allocations and credit are never edited in place (replay Day 18: 70 → 75).
+  // Change a payment's amount or date: one step — the payment is voided (kept in Deleted items, as the ✕ does), and the
+  // payment form opens filled in with its amount, date, method and reference, on the invoice it paid (or for the customer),
+  // to correct. Allocations and credit are never edited in place (replay Day 18: 70 → 75; Day 20: the date).
   G.act('payAmount', async d => {
     const p = G.get('payments', d.id); if (!p || p.voided) return;
     const used = G.allocsOf(p.id).filter(a => !a.reverses && G.allocNet(a) > 0.004), invs = used.map(a => G.get('invoices', a.invoiceId)).filter(Boolean);
     G.closeSheet();
-    const ok = await G.undoable('', () => G.voidPayment(p, 'amount changed'), { yes: 'Void and record again', danger: false,
-      ask: `Change the ${money(p.amount)} payment? It is voided (kept in Deleted items)${invs.length ? `; ${invs.map(i => G.docNo(i)).join(', ')} will owe again until the new amount is recorded` : ''}. Then type the right amount.` });
+    const ok = await G.undoable('', () => G.voidPayment(p, 'amount or date changed'), { yes: 'Void and record again', danger: false,
+      ask: `Change the ${money(p.amount)} payment of ${fmtDate(p.date)}? It is voided (kept in Deleted items)${invs.length ? `; ${invs.map(i => G.docNo(i)).join(', ')} will owe again until it is recorded again` : ''}. Then type the right amount or date.` });
     if (!ok) return;
     const fill = { amount: p.amount.toFixed(2), method: p.method, date: p.date, ref: p.ref || '' };
     if (invs.length === 1 && G.isOpenInv(invs[0])) G.actions.invPay(Object.assign({ id: invs[0].id }, fill));

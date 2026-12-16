@@ -172,8 +172,14 @@
   });
   document.addEventListener('change', e => {
     const el = e.target.closest('[data-act-change]');
-    if (el && G.actChange[el.dataset.actChange]) G.actChange[el.dataset.actChange](el);
+    if (el && G.actChange[el.dataset.actChange]) { G.actChange[el.dataset.actChange](el); if (!el.closest('form')) G.markSaved(el); }
   });
+  // A control outside a form acts at once (a tick on Invoice look or Display saves; a filter or a date redraws): once it has
+  // acted, what it shows is what is kept, so it is no longer "a change not saved" that holds the screen's redraws back (and,
+  // on the web, the person's own way to another screen; replay Day 20, 15 Dec).
+  G.markSaved = el => { if (el.type === 'checkbox' || el.type === 'radio') el.defaultChecked = el.checked;
+    else if (el.tagName === 'SELECT') [...el.options].forEach(o => { o.defaultSelected = o.selected; });
+    else if ('defaultValue' in el) el.defaultValue = el.value; };
 
   // ---------- quick create ----------
   G.applyScale = () => document.documentElement.style.setProperty('--fs-scale', (+G.db().settings.fsScale || 1).toFixed(2));
@@ -245,7 +251,9 @@
       if (f) { const to = location.hash; history.replaceState(null, '', new URL(e.oldURL).hash || '#/');
         G.confirm('Leave without saving your changes?', 'Leave', false).then(ok => { if (ok) { leaving = true; f._dirty = false; location.hash = to; setTimeout(() => { leaving = false; }, 0); } });
         return; }
-      G.closeSheet(); G.createMenu(false); if (G.mapExit) G.mapExit(); G.render(false); });
+      G.closeSheet(); G.createMenu(false); if (G.mapExit) G.mapExit();
+      // going to another screen is the person's own: never held back by a sync running or a change waiting (replay Day 20)
+      G.navigating = true; try { G.render(false); } finally { G.navigating = false; } });
     // Pressed: a short buzz on the phone with every button (the standard's "pressed" step; the look is in app.css).
     document.addEventListener('pointerdown', e => { if (G.native() && navigator.vibrate && e.target.closest && e.target.closest('.btn, .tabbar a, .icon-btn')) { try { navigator.vibrate(8); } catch (x) { /* no buzz here */ } } }, { capture: true, passive: true });
     G.applyScale();

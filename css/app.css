@@ -432,7 +432,6 @@ table.items td.d{overflow-wrap:anywhere}
 .ac-item{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:#fff;padding:var(--s3);min-height:var(--tap);cursor:pointer}
 .ac-item:last-child{border-bottom:0}
 .ac-note{padding:var(--s3);min-height:var(--tap)}.ac-retry{border:0;background:none;padding:0;color:var(--green);font:inherit;text-decoration:underline;cursor:pointer}
-.addr-note{margin:var(--s1) 0 0;padding:var(--s2) var(--s3);background:var(--gold-soft);color:var(--gold-t);border-radius:var(--r-sm)}
 .ac-item b{display:block;font-weight:600;font-size:var(--fs-body)}
 .ac-item small{display:block;color:var(--muted);font-size:var(--fs-secondary)}
 .ac-item:active{background:var(--sage-soft)}
