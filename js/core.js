@@ -1138,6 +1138,23 @@ window.G = window.G || {};
     const last = fin.length ? fin[fin.length - 1] : vs[vs.length - 1];
     return r2((last && last.id === v.id ? n : 0) + ex);
   };
+  // A day's visits (DEFINITIONS.md, "Visits on a day"; owner, 16 Dec: one rule everywhere): every visit but skipped ones, a
+  // cancelled job's left out. Today's card and Tomorrow, the week strip, the Schedule (month, week, Route bar) and the web
+  // boards all count by G.countsInDay, so their numbers can't drift apart.
+  G.countsInDay = v => v.status !== 'skipped' && (G.get('jobs', v.jobId) || {}).status !== 'cancelled';
+  G.dayVisits = () => { const m = {}; db.visits.forEach(v => { if (G.countsInDay(v)) (m[v.date] = m[v.date] || []).push(v); }); return m; };
+  G.dayVisitCount = (m = G.dayVisits()) => { const n = {}; Object.keys(m).forEach(d => { n[d] = m[d].length; }); return n; };
+  // Skipped visits named apart with their number, never in the count (owner, 16 Dec): "3 · 1 skipped"; a day whose every
+  // visit is skipped says "all 4 skipped" (the owner's wording), never 0 or "all done" — one visit: "1 skipped".
+  // vs: one day's visits (G.visitsOn: a cancelled job's left out).
+  G.skippedIn = vs => vs.filter(v => v.status === 'skipped').length;
+  G.allSkipped = vs => vs.length > 0 && !vs.some(G.countsInDay);
+  G.allSkippedText = (k, cap) => k === 1 ? '1 skipped' : `${cap ? 'All' : 'all'} ${k} skipped`;
+  G.dayHead = vs => G.allSkipped(vs) ? G.allSkippedText(G.skippedIn(vs)) : G.dotText([String(vs.filter(G.countsInDay).length), G.skippedIn(vs) ? `${G.skippedIn(vs)} skipped` : '']);
+  // A line of parts joined by " · " (empty parts left out). G.dotLine keeps each part whole, so a long line wraps only after a
+  // dot, never inside "1 skipped" (owner, 16 Dec: the Route bar at 360 px).
+  G.dotText = parts => parts.filter(Boolean).join(' · ');
+  G.dotLine = parts => parts.filter(Boolean).map((x, i, a) => `<span class="nw">${h(x)}${i < a.length - 1 ? ' ·' : ''}</span>`).join(' ');
   G.visitsOn = date => db.visits.filter(v => v.date === date && (G.get('jobs', v.jobId) || {}).status !== 'cancelled')
     // Drive order first (stops not given a place yet come after them), then by time.
     .sort((a, b) => (G.ord(a) == null ? 1e9 : G.ord(a)) - (G.ord(b) == null ? 1e9 : G.ord(b)) || (a.time || '99').localeCompare(b.time || '99'));
@@ -1278,9 +1295,11 @@ window.G = window.G || {};
     if (/^\d(\.\d+)?e\+?\d+$/i.test(s) && isFinite(+s)) s = String(Math.round(+s));
     let d = s.replace(/\D/g, '');
     if (d.length === 11 && d[0] === '1') d = d.slice(1);
-    return d.length === 10 ? '+1' + d : s;
+    // A real number's area code and exchange never start with 0 or 1 (replay Day 23: "+1 905 555 0123" typed digit by digit
+    // was taken as complete at 10 digits — the country code's 1 counted as the number's first digit — and formatted wrong).
+    return d.length === 10 && /^[2-9]\d{2}[2-9]/.test(d) ? '+1' + d : s;
   };
-  G.phoneOk = p => !p || /^\+1\d{10}$/.test(String(p));
+  G.phoneOk = p => !p || /^\+1[2-9]\d{2}[2-9]\d{6}$/.test(String(p));   // the same rule as phoneClean (Day 23): a number saved wrong before is flagged
   // The Optimize mark (replay Day 4): a short fingerprint of a text (FNV-1a, 32 bits), telling whether two are the same
   // without keeping either. (G.fingerprint, in history.js, is the importer's own and stays as it is.)
   G.optMark = s => { let x = 0x811c9dc5; for (const ch of String(s)) { x ^= ch.codePointAt(0); x = Math.imul(x, 0x01000193) >>> 0; } return 'o' + x.toString(16).padStart(8, '0'); };

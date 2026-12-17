@@ -177,6 +177,8 @@ span.check{display:inline-flex;align-items:center;justify-content:center;cursor:
 .sched-date{flex:1;min-height:var(--tap);border:0;background:none;font:inherit;font-weight:700;color:var(--ink);text-align:center;cursor:pointer;border-radius:var(--r-sm)}
 .sched-date:active{background:var(--sage-soft)}
 .route-bar-slim{display:block;width:100%;min-height:40px;margin-bottom:var(--s3);border:0;border-radius:var(--r-sm);background:var(--green);color:#fff;font:inherit;font-weight:600;cursor:pointer}
+.nw{white-space:nowrap}   /* one part of a " · " line kept whole: the line wraps only after a dot (G.dotLine) */
+#routeDay>.section-h h2{white-space:nowrap}#routeLeft{white-space:normal;text-align:right}   /* the Route day line wraps after a dot, the date stays whole */
 .cal-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:var(--s2)}
 .cal-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px}
 .cal-grid .mh{text-align:center;font-size:var(--fs-caption);color:var(--muted);font-weight:600}

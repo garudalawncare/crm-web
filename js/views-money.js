@@ -52,7 +52,7 @@
         <ol class="steps"><li>Check your details in <a href="#/settings">Settings</a>: tax, and the payment methods you take</li><li>Add customers — or <a href="#/import">import them from a CSV file</a></li><li>Schedule jobs (one-time or recurring)</li><li>Complete visits → invoice → get paid</li></ol>
         <button class="btn block" data-act="newCustomer">+ Add first customer</button></div>`;
       const todays = G.visitsOn(t), done = todays.filter(v => v.status === 'done').length;
-      const skipped = todays.filter(v => v.status === 'skipped').length, left = todays.length - done - skipped;
+      const skipped = todays.filter(v => v.status === 'skipped').length, nDay = todays.filter(G.countsInDay).length, left = nDay - done;
       const worth = G.r2(todays.reduce((s, v) => s + (v.status === 'skipped' ? 0 : G.visitValue(v)), 0));
       // This month runs to today (E1, 15 Dec: a figure dated later this month counted already); what is dated later is said apart
       const soFar = d => String(d || '').startsWith(month) && String(d) <= t, later = d => String(d || '').startsWith(month) && String(d) > t;
@@ -65,8 +65,7 @@
       const unb = G.unbilled(), owing = G.owingRows(3), unbSum = unb.reduce((s, r) => s + r.total, 0);
       const next = todays.find(v => v.status === 'scheduled');
       // Week strip: Mon–Sun with the number of visits each day; tap a day to open it in the schedule.
-      const ws = G.addDays(t, -((G.dow(t) + 6) % 7)), counts = {};
-      G.all('visits').forEach(v => { if (v.status !== 'skipped' && (G.get('jobs', v.jobId) || {}).status !== 'cancelled') counts[v.date] = (counts[v.date] || 0) + 1; });
+      const ws = G.addDays(t, -((G.dow(t) + 6) % 7)), counts = G.dayVisitCount();
       const strip = `<div class="day-strip">${Array.from({ length: 7 }, (_, i) => G.addDays(ws, i)).map(d => `<button class="day ${d === t ? 'today' : ''}" data-act="goDay" data-val="${d}"><small>${G.parse(d).toLocaleDateString('en-CA', { weekday: 'short' })}</small><b>${G.parse(d).getDate()}</b><i>${counts[d] || ''}</i></button>`).join('')}</div>`;
       const nextCard = next ? (() => {
         const nj = G.get('jobs', next.jobId) || {}, nc = G.customer(nj.customerId), na = G.addressOf(nj.propertyId, nj.customerId), ph = nc.phone2 || nc.phone;
@@ -74,13 +73,14 @@
           <div class="next-acts">${ph ? `<a class="btn alt sm" href="${G.sms(ph, G.onMyWayText(nc, na))}">🚗 On my way</a>` : ''}<button class="btn sm" data-act="completeVisit" data-id="${next.id}">✓ Done</button></div></div>`;
       })() : done ? '<div class="card next-up all-done" id="allDone"><div class="grow"><small>Next up</small><b>All done today ✓</b></div></div>' : '';   // ticked, today's visits all done: said, not gone (Day 21)
       // The day at a glance: how many visits, what they are worth, how many are done.
-      const pct = todays.length ? Math.round((done + skipped) / todays.length * 100) : 0;
+      // every visit skipped: "All 4 skipped" and an empty bar (owner, 16 Dec), not "All done" with a full one
+      const allSk = G.allSkipped(todays), pct = nDay ? Math.round(done / nDay * 100) : allSk ? 0 : 100;
       const dayCard = `<a class="card day-card" href="#/schedule"><div class="head-row"><h3 class="grow">Today · ${h(G.parse(t).toLocaleDateString('en-CA', { weekday: 'long', month: 'short', day: 'numeric' }))}</h3><span class="muted">›</span></div>
-        ${todays.length ? `<div class="day-nums"><div><b>${todays.length}</b><span>visit${todays.length === 1 ? '' : 's'}</span></div>
+        ${todays.length ? `<div class="day-nums"><div><b>${nDay}</b><span>visit${nDay === 1 ? '' : 's'}</span></div>
             <div><b>${G.moneyShort(worth)}</b><span>worth</span></div>
-            <div><b>${done}/${todays.length}</b><span>done</span></div></div>
+            <div><b>${done}/${nDay}</b><span>done</span></div></div>
           <div class="bar"><i style="width:${pct}%"></i></div>
-          <div class="small muted">${done === todays.length ? 'All done for today 🎉' : left + ' to go'}${skipped ? ' · ' + skipped + ' skipped' : ''} · ${money(worth)} before tax</div>`
+          <div class="small muted">${allSk ? G.allSkippedText(skipped, true) : done === nDay ? 'All done for today 🎉' : left + ' to go'}${skipped && !allSk ? ' · ' + skipped + ' skipped' : ''} · ${money(worth)} before tax</div>`
           : '<p class="small muted" style="margin:var(--s2) 0 0">Nothing scheduled today. Tap Create in the bottom bar to add a job.</p>'}</a>`;
       return `<div class="greet">${greeting()}${S.owner ? ', ' + h(S.owner.split(' ')[0]) : ''} · <span class="muted">${h(G.fmtDateY(t))}</span></div>
         ${G.arrivalBar()}
@@ -93,7 +93,7 @@
         ${G.show('todayJobs') && todays.length ? `<div class="section-h"><h2>Today's jobs · drive order</h2><a href="#/route" data-act="openRoute" data-val="${t}">Map &amp; order</a></div>${G.visitRows(G.doneLast(todays))}` : ''}
         ${G.show('todayBilling') && unb.length ? `<div class="section-h"><h2>🧾 To invoice${unbSum ? ' · ' + money(unbSum) : ''}</h2><a href="#/invoices" data-set-filter="inv:toinvoice">All ${unb.length}</a></div>${G.unbilledRows(unb.slice(0, 3))}` : ''}
         ${G.show('todayOwing') && owing.rows.length ? `<div class="section-h"><h2>💰 Who owes me · ${money(owing.rows.reduce((s, r) => s + r.bal, 0))}</h2><a href="#/owing">All ${owing.rows.length}</a></div>${owing.html}` : ''}
-        ${(() => { const tm = G.show('todayTomorrow') ? G.visitsOn(G.addDays(t, 1)) : []; return tm.length ? `<div class="section-h"><h2>Tomorrow · ${tm.length}</h2></div>${G.visitRows(tm)}` : ''; })()}
+        ${(() => { const tm = G.show('todayTomorrow') ? G.visitsOn(G.addDays(t, 1)) : []; return tm.length ? `<div class="section-h"><h2>Tomorrow · ${G.dayHead(tm)}</h2></div>${G.visitRows(tm)}` : ''; })()}
         ${!G.show('todayMonth') ? '' : `<div class="section-h"><h2>This month</h2><a href="#/reports">Reports</a></div>
         <div class="stats">
           <a class="stat" href="#/reports/invoices" data-set-filter="rep:this_month"><b>${money(revenue)}</b><span>Invoiced</span></a>

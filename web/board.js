@@ -42,10 +42,10 @@
   }
   const others = (v, id) => G.crewOf(v).filter(x => x !== id).map(x => G.userName(x)).join(', ');
   function dayBoard(d, held) {
-    const vs = visitsOn(d), n = k => vs.filter(v => G.boardState(v, held) === k).length;
+    const vs = visitsOn(d), n = k => vs.filter(v => G.boardState(v, held) === k).length, nDay = vs.filter(G.countsInDay).length;
     const cols = columns(vs);
-    return `<p class="small muted bd-sum">${vs.length} visit${vs.length === 1 ? '' : 's'} · ${n('done')} done · ${n('skipped')} skipped · ${n('held')} held for you · ${n('scheduled')} to do</p>
-      <div class="bd-wrap"><div class="bd-cols">${cols.map(c => `<section class="bd-col" data-person="${h(c.id)}"><h3>${h(c.name)} <span class="muted">${c.list.filter(v => G.boardState(v, held) === 'done').length}/${c.list.length}</span></h3>
+    return `<p class="small muted bd-sum">${nDay} visit${nDay === 1 ? '' : 's'} · ${n('done')} done · ${n('skipped')} skipped · ${n('held')} held for you · ${n('scheduled')} to do</p>
+      <div class="bd-wrap"><div class="bd-cols">${cols.map(c => `<section class="bd-col" data-person="${h(c.id)}"><h3>${h(c.name)} <span class="muted">${c.list.filter(v => G.boardState(v, held) === 'done').length}/${c.list.filter(G.countsInDay).length}</span></h3>
         ${c.list.length ? c.list.map(v => card(v, held, c.id ? others(v, c.id) : '')).join('') : '<p class="small muted">Nothing.</p>'}</section>`).join('')}</div>
         <div class="bd-map" id="bdMap"><p class="small muted" id="bdMapWhy"></p></div></div>`;
   }
@@ -53,7 +53,7 @@
     const mon = G.addDays(d, -((G.dow(d) + 6) % 7)), days = Array.from({ length: 7 }, (_, i) => G.addDays(mon, i));
     return `<div class="bd-week">${days.map(x => { const vs = visitsOn(x), cols = columns(vs);
       return `<section class="bd-day ${x === G.today() ? 'today' : ''}" data-day="${x}"><h3><a href="#/board" data-act="boardDay" data-val="${x}">${h(G.parse(x).toLocaleDateString('en-CA', { weekday: 'short', month: 'short', day: 'numeric' }))}</a>
-        <span class="muted">${vs.filter(v => G.boardState(v, held) === 'done').length}/${vs.length}</span></h3>
+        <span class="muted">${vs.filter(v => G.boardState(v, held) === 'done').length}/${vs.filter(G.countsInDay).length}</span></h3>
         ${vs.length ? cols.map(c => `<div class="bd-wk-person"><small><b>${h(c.name)}</b></small>${c.list.map(v => { const j = G.get('jobs', v.jobId) || {}, s = G.boardState(v, held);
           return `<a class="bd-chip bd-${s}" href="#/visit/${h(v.id)}" title="${LABEL[s]}">${h(G.customer(j.customerId).name)}</a>`; }).join('')}</div>`).join('') : '<p class="small muted">No visits.</p>'}</section>`; }).join('')}</div>`;
   }

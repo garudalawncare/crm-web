@@ -667,6 +667,10 @@
   G.act('addVisit', d => {
     const j = G.get('jobs', d.id);
     G.openSheet(`<h2>Add a one-off visit</h2><form><div class="grid2">${G.fld('Date', 'date', G.today(), 'date', 'required')}${G.timeFld('Time (optional)', 'time', (j.rule && j.rule.time) || '')}</div>${G.area('Notes', 'notes', '')}${G.crewSees()}${G.formEnd('Add')}</form>`, fd => {
+      // never two visits of one job on one day (owner, 16 Dec, as for a move): a skipped one on that day does not count; the
+      // sheet stays open with the reason, what was typed kept
+      const there = G.all('visits').find(x => x.jobId === j.id && x.date === fd.get('date') && x.status !== 'skipped');
+      if (there) { G.warn(`${G.fmtDate(fd.get('date'))} already has this job's visit — never two visits of one job on one day. Pick another day.`); return false; }
       G.add('visits', { jobId: j.id, date: fd.get('date'), slot: fd.get('date'), moved: true, time: fd.get('time'), status: 'scheduled', notes: fd.get('notes').trim(), invoiceId: '', photos: [], checks: [] });
       if (j.status !== 'active') j.status = 'active';
       G.save(); G.render();
@@ -766,8 +770,9 @@
         ${v.signatureId ? `<div class="card"><img class="sig-img" data-photo="${v.signatureId}" alt="Signature"></div>` : ''}
 
         <p class="center"><a href="#" class="small red-t" data-act="deleteVisit" data-id="${id}">Delete this visit</a></p>
+        <!-- Reschedule is in the visit's header only (owner, 16 Dec: the bottom bar's second one removed) -->
         <div class="bottom-bar">${v.status === 'scheduled'
-          ? `<button class="btn alt" data-act="skipVisit" data-id="${id}">Skip</button>${v.date > G.today() ? `<button class="btn alt" data-act="reschedule" data-id="${id}">Reschedule</button>` : ''}<button class="btn" data-act="completeVisit" data-id="${id}">Complete</button>`
+          ? `<button class="btn alt" data-act="skipVisit" data-id="${id}">Skip</button><button class="btn" data-act="completeVisit" data-id="${id}">Complete</button>`
           : v.invoiceId ? `<a class="btn alt" href="#/invoice/${v.invoiceId}">Open invoice</a>`
           : `<button class="btn quiet" data-act="uncompleteVisit" data-id="${id}">Reopen</button>${v.status === 'done' && G.jobReadyToInvoice(j) ? (n => `<button class="btn gold" data-act="invoiceCustomer" data-cid="${c.id}">Create invoice${n > 1 ? ` · ${G.nOf(n, 'visit', 'visits')}` : ''}</button>`)(G.readyVisitCount(c.id)) : ''}`}</div>`;
     }
@@ -1219,7 +1224,7 @@
   const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], MO = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   // "Today · Fri, Nov 27" on today, "Sun, Nov 29" on any other day (fixed English names: the same on every phone).
   G.dayLabel = d => { const x = G.parse(d); return (d === G.today() ? 'Today · ' : '') + `${WD[x.getDay()]}, ${MO[x.getMonth()]} ${x.getDate()}`; };
-  const visitsCount = () => { const n = {}; G.all('visits').forEach(v => { if (v.status !== 'skipped' && (G.get('jobs', v.jobId) || {}).status !== 'cancelled') n[v.date] = (n[v.date] || 0) + 1; }); return n; };
+  const visitsCount = () => G.dayVisitCount();
   V.schedule = {
     title: 'Schedule', tab: 'schedule',
     head() {
@@ -1230,8 +1235,7 @@
       const day = G.state.day || (G.state.day = G.today());
       const mode = G.state.tab.sched || 'day';
       // One source for both Month styles: the visits that count on a day (not skipped, job not cancelled).
-      const onDay = {}; G.all('visits').forEach(v => { if (v.status !== 'skipped' && (G.get('jobs', v.jobId) || {}).status !== 'cancelled') (onDay[v.date] = onDay[v.date] || []).push(v); });
-      const counts = {}; Object.keys(onDay).forEach(d => { counts[d] = onDay[d].length; });
+      const onDay = G.dayVisits(), counts = G.dayVisitCount(onDay);
       const missed = G.all('visits').filter(v => v.status === 'scheduled' && v.date < G.today() && (G.get('jobs', v.jobId) || {}).status === 'active').sort((a, b) => a.date.localeCompare(b.date));
       const step = mode === 'month' ? 'a month' : mode === 'week' ? 'a week' : 'a day';
       const nav = `<div class="sched-nav"><button class="nav-arrow" data-act="schedStep" data-val="-1" aria-label="Back ${step}">‹</button>
@@ -1252,7 +1256,7 @@
       else {
         const start = G.addDays(day, -((G.dow(day) + 6) % 7));
         // the week's days, each under its own heading (the one place a day needs its name)
-        body = Array.from({ length: 7 }, (_, i) => G.addDays(start, i)).map(d => { const vs = G.visitsOn(d); return `<div class="section-h"><h2>${h(fmtDate(d))}</h2><span class="small muted">${vs.length}</span></div>${vs.length ? G.visitRows(G.doneLast(vs), { money: 'unpaid' }) : ''}`; }).join('');
+        body = Array.from({ length: 7 }, (_, i) => G.addDays(start, i)).map(d => { const vs = G.visitsOn(d); return `<div class="section-h"><h2>${h(fmtDate(d))}</h2><span class="small muted">${G.dayHead(vs)}</span></div>${vs.length ? G.visitRows(G.doneLast(vs), { money: 'unpaid' }) : ''}`; }).join('');
       }
       return `${G.arrivalBar()}${nav}${missedHtml}${body}`;
     },
@@ -1365,15 +1369,21 @@
   // Schedule › Day is the day's plan (a plain list). The Route screen is for driving: Optimize, the drive
   // order, start / end, the map and the Google Maps button. Opened from Schedule › Day and from Today.
   function scheduleDay(day) {
-    // The day's count (replay Day 13: "all 37 done" with 6 new visits waiting): every visit of the day except the ones taken
-    // off the route on purpose; new ones not yet in the route count, and are named. No price in the route line.
-    const vs = G.visitsOn(day), { counted, waiting } = dayCount(vs), n = counted.length, left = counted.filter(v => v.status === 'scheduled').length;
+    // The Route bar (owner, 16 Dec, after the pictures): "N left of M" counts the route's own stops (skipped ones out); then
+    // those not in the route still to do (new ones, ones taken off it), then the day's skipped visits — so the parts add up to
+    // the whole day and a stop taken off and then skipped is named once, as skipped: "Route · 5 left of 5 · 2 not in route ·
+    // 1 skipped" (the day's count, 7, is on Today and the week). "all done" only once those not in the route are done too
+    // (replay Day 13: "all 37 done" with 6 waiting); every visit skipped: "all 4 skipped" ("1 skipped" for one visit). Each
+    // part kept whole: a long bar wraps only after a dot. No price in the route line.
+    const vs = G.visitsOn(day), { inRoute, waiting } = dayCount(vs), n = inRoute.length, left = inRoute.filter(v => v.status === 'scheduled').length;
+    // the day it counts, named when it is not today (replay Day 4: "25 left" read as today's while today was all done)
+    const routeTxt = G.dotLine(['Route', day === G.today() ? '' : G.fmtShort(day),
+      G.allSkipped(vs) ? G.allSkippedText(G.skippedIn(vs)) : n ? (left || waiting ? `${left} left of ${n}` : `all ${n} done`) : waiting ? '' : 'all done',
+      waiting ? `${waiting} not in route` : '', G.skippedIn(vs) && !G.allSkipped(vs) ? `${G.skippedIn(vs)} skipped` : '']);
     // "Select all N to do" (replay Day 3, owner 10 Dec): ticks the day's visits still to do, for the existing Reschedule
     const todo = vs.filter(v => v.status === 'scheduled'), allOn = todo.length && todo.every(v => G.ticked.has(v.id));
     const selAll = todo.length > 1 && !(G.crewMode && G.crewMode()) ? `<p class="sel-all"><a href="#" data-act="selDay" data-val="${day}">${allOn ? 'Clear selection' : `Select all ${todo.length} to do`}</a></p>` : '';
-    // the day it counts, named when it is not today (replay Day 4: "25 left" read as today's while today was all done)
-    const whenTxt = day === G.today() ? '' : G.fmtShort(day) + ' · ';
-    return `${vs.length ? `<button class="route-bar-slim" data-act="openRoute" data-val="${day}">Route · ${h(whenTxt)}${left ? `${left} left of ${n}` : `all ${n} done`}${waiting ? ` · ${waiting} not in route` : ''}</button>` : ''}
+    return `${vs.length ? `<button class="route-bar-slim" data-act="openRoute" data-val="${day}">${routeTxt}</button>` : ''}
       ${selAll}${G.visitRows(G.doneLast(vs), { empty: 'Nothing scheduled this day.', money: 'unpaid' })}`;
   }
   G.act('openRoute', d => { G.state.day = d.val || G.today(); G.go('#/route'); });
@@ -1388,11 +1398,12 @@
   // A stop taken off the route remembers the day it was taken off for (a visit moved to another day is
   // back in that day's route). Once a day has been put in order, anything added later waits too.
   const offRoute = v => v.offRoute && v.offRoute === v.date;
-  // What a day's counts cover: all its visits but the ones taken off the route on purpose (offRoute); waiting = the
-  // new ones still under Not in the route, not yet done.
+  // What a day's counts cover: every visit but skipped ones (G.countsInDay; owner, 16 Dec: a stop taken off the route counts
+  // in the day — Dec 14 left it out); inRoute = the route's own stops that count (the Route bar's "of N", owner's decision
+  // of 16 Dec after the pictures); waiting = those under Not in the route, not yet done.
   function dayCount(vs) {
-    const counted = vs.filter(v => !offRoute(v)), { loose } = routeParts(vs);
-    return { counted, waiting: loose.filter(v => !offRoute(v) && v.status === 'scheduled').length };
+    const counted = vs.filter(G.countsInDay), { route, loose } = routeParts(vs);
+    return { counted, inRoute: route.filter(G.countsInDay), waiting: loose.filter(v => v.status === 'scheduled').length };
   }
   G.dayCount = dayCount;
   function routeParts(vs) {
@@ -1411,7 +1422,10 @@
       const lit = todo.length > 1 && G.routeNeedsOpt(day);
       // the day's one road figure (replay Day 3): shown with the map open or hidden, when Google can be asked
       const roadLine = located > 1 && !G.db().settings.googleOff && G.gkey && G.gkey() ? '<p class="small muted road-line" id="roadLine"></p>' : '';
-      return `<div id="routeDay"><div class="section-h"><h2>${h(fmtDate(day))}</h2><span class="small muted" id="routeLeft">${todo.length ? `${todo.length} stop${todo.length === 1 ? '' : 's'} left${valLeft ? ' · ' + G.moneyShort(valLeft) : ''}` : route.length && !waiting ? `All done${val ? ' · ' + G.moneyShort(val) : ''}` : '0 stops left'}${waiting ? ` · ${waiting} not in route` : ''}</span></div>
+      // the day line: as the Route bar — the stops left (or All done), those not in the route to do, the day's skipped; every
+      // visit skipped: "All 4 skipped" (owner, 16 Dec); a long line wraps only after a dot, the date kept whole
+      return `<div id="routeDay"><div class="section-h"><h2>${h(fmtDate(day))}</h2><span class="small muted" id="routeLeft">${G.dotLine(G.allSkipped(vs) ? [G.allSkippedText(G.skippedIn(vs), true)] : [].concat(todo.length ? [`${todo.length} stop${todo.length === 1 ? '' : 's'} left`, valLeft ? G.moneyShort(valLeft) : ''] : route.length && !waiting ? ['All done', val ? G.moneyShort(val) : ''] : ['0 stops left'],
+        [waiting ? `${waiting} not in route` : '', G.skippedIn(vs) ? `${G.skippedIn(vs)} skipped` : '']))}</span></div>
         ${url ? `<a class="btn block big-btn" href="${url}" target="_blank" rel="noopener">🗺 Start route in Google Maps</a>` : ''}
         ${!G.show('routeMap') || !located ? '' : !G.db().settings.routeMapOpen
           ? `<button class="map-bar" data-act="mapToggle" aria-label="Show map">${ICON.eye}<span>Map</span></button>`
